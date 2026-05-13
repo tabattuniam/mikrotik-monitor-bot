@@ -14,7 +14,7 @@ from librouteros import connect
 from librouteros.exceptions import TrapError, FatalError
 from librouteros.login import plain, token
 
-from .config import MikrotikConfig
+from .config import ServerConfig
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +76,7 @@ class DefaultRoute:
 
 
 class MikrotikClient:
-    def __init__(self, cfg: MikrotikConfig):
+    def __init__(self, cfg: ServerConfig):
         self.cfg = cfg
 
     def _connect(self):

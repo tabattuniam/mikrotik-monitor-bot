@@ -4,13 +4,18 @@ import yaml
 
 
 @dataclass
-class MikrotikConfig:
+class ServerConfig:
+    name: str
     host: str
     port: int
     username: str
     password: str
     use_tls: bool
     timeout: int
+
+
+# Backward compat
+MikrotikConfig = ServerConfig
 
 
 @dataclass
@@ -52,13 +57,13 @@ class HealthConfig:
     enabled: bool
     notify_interface: bool
     notify_internet: bool
-    interface_types: list[str]  # filter type interface yg dimonitor, e.g. ['ether', 'sfp']
+    interface_types: list[str]
 
 
 @dataclass
 class AppConfig:
     instance_name: str
-    mikrotik: MikrotikConfig
+    servers: list[ServerConfig]
     telegram: TelegramConfig
     monitor: MonitorConfig
     storage: StorageConfig
@@ -71,6 +76,14 @@ def load_config(path: str | Path) -> AppConfig:
     with open(path, "r", encoding="utf-8") as f:
         raw = yaml.safe_load(f)
 
+    # Support both new 'servers' format and old 'mikrotik' format
+    if "servers" in raw:
+        servers = [ServerConfig(**s) for s in raw["servers"]]
+    elif "mikrotik" in raw:
+        servers = [ServerConfig(name=raw["instance_name"], **raw["mikrotik"])]
+    else:
+        raise ValueError("Config harus punya key 'servers' atau 'mikrotik'")
+
     customers_raw = raw.get("customers", {"enabled": False, "source_url": "", "refresh_seconds": 21600})
     health_raw = raw.get(
         "health",
@@ -78,7 +91,7 @@ def load_config(path: str | Path) -> AppConfig:
     )
     return AppConfig(
         instance_name=raw["instance_name"],
-        mikrotik=MikrotikConfig(**raw["mikrotik"]),
+        servers=servers,
         telegram=TelegramConfig(**raw["telegram"]),
         monitor=MonitorConfig(**raw["monitor"]),
         storage=StorageConfig(**raw["storage"]),

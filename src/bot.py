@@ -1,4 +1,4 @@
-"""Telegram bot — command handler untuk /cek, /info, /online, /offline, /cari, /help."""
+"""Telegram bot — command handler untuk /cek, /info, /online, /offline, /cari, /laporan, /help."""
 from __future__ import annotations
 
 import logging
@@ -7,7 +7,7 @@ from aiogram import Bot, Dispatcher
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
-from .config import AppConfig
+from .config import AppConfig, ServerConfig
 from .customers import CustomerDirectory
 from .formatter import (
     fmt_list,
@@ -35,31 +35,37 @@ HELP_TEXT = (
 )
 
 
-def build_dispatcher(cfg: AppConfig, mt: MikrotikClient, directory: CustomerDirectory, storage: Storage, monitor) -> Dispatcher:
+def build_dispatcher(
+    cfg: AppConfig,
+    clients: list[tuple[ServerConfig, MikrotikClient]],
+    directory: CustomerDirectory,
+    storage: Storage,
+    monitor,
+) -> Dispatcher:
     dp = Dispatcher()
     allowed_chat = cfg.telegram.group_chat_id
 
     def is_allowed(msg: Message) -> bool:
         return msg.chat.id == allowed_chat
 
-    async def find_user(query: str):
-        """Resolve query → (secret, active, customer). Cek di Mikrotik & directory pelanggan."""
-        # 1) Cari di Mikrotik (exact match nama PPP atau substring di nama/comment)
-        secret, active = await mt.find_user(query)
-        if secret is not None:
-            customer = directory.get(secret.name)
-            return secret, active, customer
+    async def find_user_all(query: str):
+        """Cari pelanggan di semua server. Returns (secret, active, customer, server_name)."""
+        for sc, mt in clients:
+            secret, active = await mt.find_user(query)
+            if secret is not None:
+                customer = directory.get(secret.name)
+                return secret, active, customer, sc.name
 
-        # 2) Tidak ketemu di Mikrotik — cek di directory pelanggan
-        # Mungkin user pakai nama pelanggan (bukan username PPP)
+        # Tidak ketemu di Mikrotik — coba directory pelanggan
         results = directory.search(query, limit=2)
         if len(results) == 1:
-            # Match unik di directory — coba resolve ke PPP secret-nya
             c = results[0]
-            secret, active = await mt.find_user(c.username)
-            return secret, active, c
+            for sc, mt in clients:
+                secret, active = await mt.find_user(c.username)
+                if secret is not None:
+                    return secret, active, c, sc.name
 
-        return None, None, None
+        return None, None, None, None
 
     @dp.message(Command("start", "help"))
     async def cmd_help(msg: Message):
@@ -74,13 +80,12 @@ def build_dispatcher(cfg: AppConfig, mt: MikrotikClient, directory: CustomerDire
         query = (command.args or "").strip()
         if not query:
             await msg.answer(
-                "Gunakan: <code>/cek &lt;nama&gt;</code>\n"
-                "Contoh: <code>/cek anis</code>",
+                "Gunakan: <code>/cek &lt;nama&gt;</code>\nContoh: <code>/cek anis</code>",
                 parse_mode="HTML",
             )
             return
         try:
-            secret, active, customer = await find_user(query)
+            secret, active, customer, server_name = await find_user_all(query)
         except Exception:
             log.exception("Gagal query Mikrotik")
             await msg.answer("⚠️ Gagal koneksi ke Mikrotik. Cek log.")
@@ -92,7 +97,8 @@ def build_dispatcher(cfg: AppConfig, mt: MikrotikClient, directory: CustomerDire
                 parse_mode="HTML",
             )
             return
-        await msg.answer(fmt_user_status(secret, active, customer), parse_mode="HTML")
+        prefix = f"📡 <b>{server_name}</b>\n" if server_name else ""
+        await msg.answer(prefix + fmt_user_status(secret, active, customer), parse_mode="HTML")
 
     @dp.message(Command("info"))
     async def cmd_info(msg: Message, command: CommandObject):
@@ -100,25 +106,20 @@ def build_dispatcher(cfg: AppConfig, mt: MikrotikClient, directory: CustomerDire
             return
         query = (command.args or "").strip()
         if not query:
-            await msg.answer(
-                "Gunakan: <code>/info &lt;nama&gt;</code>",
-                parse_mode="HTML",
-            )
+            await msg.answer("Gunakan: <code>/info &lt;nama&gt;</code>", parse_mode="HTML")
             return
         try:
-            secret, active, customer = await find_user(query)
+            secret, active, customer, server_name = await find_user_all(query)
         except Exception:
             log.exception("Gagal query Mikrotik")
             await msg.answer("⚠️ Gagal koneksi ke Mikrotik.")
             return
 
         if secret is None:
-            await msg.answer(
-                f"❓ Tidak ditemukan: <code>{query}</code>",
-                parse_mode="HTML",
-            )
+            await msg.answer(f"❓ Tidak ditemukan: <code>{query}</code>", parse_mode="HTML")
             return
-        await msg.answer(fmt_user_info(secret, active, customer), parse_mode="HTML")
+        prefix = f"📡 <b>{server_name}</b>\n" if server_name else ""
+        await msg.answer(prefix + fmt_user_info(secret, active, customer), parse_mode="HTML")
 
     @dp.message(Command("cari"))
     async def cmd_cari(msg: Message, command: CommandObject):
@@ -135,29 +136,31 @@ def build_dispatcher(cfg: AppConfig, mt: MikrotikClient, directory: CustomerDire
     async def cmd_online(msg: Message):
         if not is_allowed(msg):
             return
-        try:
-            secrets, actives = await mt.snapshot()
-        except Exception:
-            log.exception("Gagal query Mikrotik")
-            await msg.answer("⚠️ Gagal koneksi ke Mikrotik.")
-            return
-        active_names = {a.name for a in actives}
-        offline_count = sum(1 for s in secrets if not s.disabled and s.name not in active_names)
-        await msg.answer(fmt_list(actives, offline_count), parse_mode="HTML")
+        for sc, mt in clients:
+            try:
+                secrets, actives = await mt.snapshot()
+                active_names = {a.name for a in actives}
+                offline_count = sum(1 for s in secrets if not s.disabled and s.name not in active_names)
+                text = f"📡 <b>{sc.name}</b>\n" + fmt_list(actives, offline_count)
+                await msg.answer(text, parse_mode="HTML")
+            except Exception:
+                log.exception("Gagal query %s", sc.name)
+                await msg.answer(f"⚠️ <b>{sc.name}</b>: Gagal koneksi ke Mikrotik.", parse_mode="HTML")
 
     @dp.message(Command("offline"))
     async def cmd_offline(msg: Message):
         if not is_allowed(msg):
             return
-        try:
-            secrets, actives = await mt.snapshot()
-        except Exception:
-            log.exception("Gagal query Mikrotik")
-            await msg.answer("⚠️ Gagal koneksi ke Mikrotik.")
-            return
-        active_names = {a.name for a in actives}
-        offline_secrets = [s for s in secrets if s.name not in active_names]
-        await msg.answer(fmt_offline_list(offline_secrets, directory), parse_mode="HTML")
+        for sc, mt in clients:
+            try:
+                secrets, actives = await mt.snapshot()
+                active_names = {a.name for a in actives}
+                offline_secrets = [s for s in secrets if s.name not in active_names]
+                text = f"📡 <b>{sc.name}</b>\n" + fmt_offline_list(offline_secrets, directory)
+                await msg.answer(text, parse_mode="HTML")
+            except Exception:
+                log.exception("Gagal query %s", sc.name)
+                await msg.answer(f"⚠️ <b>{sc.name}</b>: Gagal koneksi ke Mikrotik.", parse_mode="HTML")
 
     @dp.message(Command("laporan"))
     async def cmd_laporan(msg: Message):

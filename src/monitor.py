@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from aiogram import Bot
 
-from .config import AppConfig
+from .config import AppConfig, ServerConfig
 from .customers import CustomerDirectory
 from .formatter import (
     fmt_daily_report,
@@ -23,24 +23,23 @@ from .formatter import (
     fmt_up_alert,
 )
 from .mikrotik import MikrotikClient
-from .storage import Storage
-
-_TZ = ZoneInfo("Asia/Jakarta")
+from .storage import ServerStorage, Storage
 
 log = logging.getLogger(__name__)
+_TZ = ZoneInfo("Asia/Jakarta")
 
 
 class Monitor:
     def __init__(
         self,
         cfg: AppConfig,
-        mt: MikrotikClient,
+        clients: list[tuple[ServerConfig, MikrotikClient]],
         storage: Storage,
         bot: Bot,
         directory: CustomerDirectory,
     ):
         self.cfg = cfg
-        self.mt = mt
+        self.clients = clients
         self.storage = storage
         self.bot = bot
         self.directory = directory
@@ -64,23 +63,31 @@ class Monitor:
 
     async def _run(self) -> None:
         interval = self.cfg.monitor.poll_interval_seconds
-        log.info("Monitor started — interval=%ds, grace=%ds", interval, self.cfg.monitor.down_grace_seconds)
+        log.info("Monitor started — %d server(s), interval=%ds", len(self.clients), interval)
         while not self._stop.is_set():
-            try:
-                await self._tick()
-            except Exception:
-                log.exception("Monitor tick PPPoE gagal")
-            try:
-                await self._tick_health()
-            except Exception:
-                log.exception("Monitor tick health gagal")
+            await asyncio.gather(*[self._safe_tick(sc, mt) for sc, mt in self.clients])
+            await asyncio.gather(*[self._safe_tick_health(sc, mt) for sc, mt in self.clients])
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=interval)
             except asyncio.TimeoutError:
                 pass
 
-    async def _tick(self) -> None:
-        secrets, actives = await self.mt.snapshot()
+    async def _safe_tick(self, sc: ServerConfig, mt: MikrotikClient) -> None:
+        ss = ServerStorage(self.storage, sc.name)
+        try:
+            await self._tick(sc, mt, ss)
+        except Exception:
+            log.exception("Monitor tick PPPoE gagal: %s", sc.name)
+
+    async def _safe_tick_health(self, sc: ServerConfig, mt: MikrotikClient) -> None:
+        ss = ServerStorage(self.storage, sc.name)
+        try:
+            await self._tick_health(sc, mt, ss)
+        except Exception:
+            log.exception("Monitor tick health gagal: %s", sc.name)
+
+    async def _tick(self, sc: ServerConfig, mt: MikrotikClient, ss: ServerStorage) -> None:
+        secrets, actives = await mt.snapshot()
         active_by_name = {a.name: a for a in actives}
         secret_by_name = {s.name: s for s in secrets}
         now = int(time.time())
@@ -90,10 +97,10 @@ class Monitor:
                 continue
             active = active_by_name.get(name)
             is_online = active is not None
-            prev = self.storage.get_state(name)
+            prev = ss.get_state(name)
 
             if prev is None:
-                self.storage.upsert_state(
+                ss.upsert_state(
                     name=name,
                     is_online=is_online,
                     ts=now,
@@ -107,22 +114,22 @@ class Monitor:
             last_notified = prev["last_notified_state"]
 
             if is_online != was_online:
-                self.storage.upsert_state(
+                ss.upsert_state(
                     name=name,
                     is_online=is_online,
                     ts=now,
                     last_address=active.address if active else prev["last_address"],
                     notified_state=None,
                 )
-                self.storage.log_event(name, "up" if is_online else "down", now)
+                ss.log_event(name, "up" if is_online else "down", now)
                 last_change = now
                 was_online = is_online
 
             if is_online and last_notified != 1:
                 if self.cfg.monitor.notify_on_up:
                     customer = self.directory.get(name)
-                    await self._notify(fmt_up_alert(secret, active, customer))
-                self.storage.mark_notified(name, 1)
+                    await self._notify(fmt_up_alert(secret, active, customer, sc.name))
+                ss.mark_notified(name, 1)
                 continue
 
             if not is_online and last_notified != 0:
@@ -130,39 +137,108 @@ class Monitor:
                     if self.cfg.monitor.notify_on_down:
                         customer = self.directory.get(name)
                         await self._notify(
-                            fmt_down_alert(secret, prev["last_address"], last_change, customer)
+                            fmt_down_alert(secret, prev["last_address"], last_change, customer, sc.name)
                         )
-                    self.storage.mark_notified(name, 0)
+                    ss.mark_notified(name, 0)
 
-        # Alert bertingkat — cek apakah offline massal
+        # Alert bertingkat — cek offline massal per server
         if self.cfg.monitor.mass_down_threshold > 0:
-            stats = self.storage.get_pppoe_stats()
-            await self._check_mass_down(stats)
+            stats = ss.get_pppoe_stats()
+            await self._check_mass_down(sc, ss, stats)
 
-    async def _check_mass_down(self, stats: dict) -> None:
+    async def _check_mass_down(self, sc: ServerConfig, ss: ServerStorage, stats: dict) -> None:
         offline_count = stats.get("offline") or 0
         total = stats.get("total") or 0
         threshold = self.cfg.monitor.mass_down_threshold
         is_normal = offline_count < threshold
         now = int(time.time())
 
-        prev = self.storage.get_sys_state("mass_down")
+        prev = ss.get_sys_state("mass_down")
         if prev is None:
-            self.storage.upsert_sys_state("mass_down", is_normal, now, int(is_normal), str(offline_count))
+            ss.upsert_sys_state("mass_down", is_normal, now, int(is_normal), str(offline_count))
             return
 
         was_normal = bool(prev["is_up"])
         last_notified = prev["last_notified_state"]
 
         if is_normal != was_normal:
-            self.storage.upsert_sys_state("mass_down", is_normal, now, None, str(offline_count))
+            ss.upsert_sys_state("mass_down", is_normal, now, None, str(offline_count))
 
         if not is_normal and last_notified != 0:
-            await self._notify(fmt_mass_down_alert(offline_count, total, self.cfg.instance_name, threshold))
-            self.storage.mark_sys_notified("mass_down", 0)
+            await self._notify(fmt_mass_down_alert(offline_count, total, sc.name, threshold))
+            ss.mark_sys_notified("mass_down", 0)
         elif is_normal and last_notified != 1:
-            await self._notify(fmt_mass_down_recovery(offline_count, total, self.cfg.instance_name))
-            self.storage.mark_sys_notified("mass_down", 1)
+            await self._notify(fmt_mass_down_recovery(offline_count, total, sc.name))
+            ss.mark_sys_notified("mass_down", 1)
+
+    async def _tick_health(self, sc: ServerConfig, mt: MikrotikClient, ss: ServerStorage) -> None:
+        if not self.cfg.health.enabled:
+            return
+        ifaces, defaults = await mt.snapshot_health()
+        now = int(time.time())
+
+        if self.cfg.health.notify_interface:
+            allowed_types = set(self.cfg.health.interface_types)
+            for iface in ifaces:
+                if iface.disabled:
+                    continue
+                if allowed_types and iface.type not in allowed_types:
+                    continue
+                is_up = iface.running
+                prev = ss.get_iface_state(iface.name)
+
+                if prev is None:
+                    ss.upsert_iface_state(
+                        name=iface.name,
+                        is_up=is_up,
+                        ts=now,
+                        notified_state=int(is_up),
+                        ever_up=is_up,
+                    )
+                    continue
+
+                was_up = bool(prev["is_up"])
+                ever_up = bool(prev["ever_up"]) or is_up
+                last_notified = prev["last_notified_state"]
+
+                if is_up != was_up:
+                    ss.upsert_iface_state(
+                        name=iface.name,
+                        is_up=is_up,
+                        ts=now,
+                        notified_state=None,
+                        ever_up=ever_up,
+                    )
+
+                if not ever_up:
+                    continue
+
+                if is_up and last_notified != 1:
+                    await self._notify(fmt_iface_up(iface.name, sc.name))
+                    ss.mark_iface_notified(iface.name, 1)
+                elif not is_up and last_notified != 0:
+                    await self._notify(fmt_iface_down(iface.name, sc.name))
+                    ss.mark_iface_notified(iface.name, 0)
+
+        if self.cfg.health.notify_internet and defaults:
+            up_routes = [d for d in defaults if d.active]
+            is_up = len(up_routes) > 0
+            gateway = (up_routes[0].gateway if up_routes else defaults[0].gateway) or "-"
+            prev = ss.get_sys_state("internet")
+
+            if prev is None:
+                ss.upsert_sys_state("internet", is_up, now, int(is_up), gateway)
+            else:
+                was_up = bool(prev["is_up"])
+                last_notified = prev["last_notified_state"]
+                if is_up != was_up:
+                    ss.upsert_sys_state("internet", is_up, now, None, gateway)
+                if is_up and last_notified != 1:
+                    await self._notify(fmt_internet_up(sc.name, gateway))
+                    ss.mark_sys_notified("internet", 1)
+                elif not is_up and last_notified != 0:
+                    await self._notify(fmt_internet_down(sc.name, gateway))
+                    ss.mark_sys_notified("internet", 0)
 
     async def _run_scheduler(self) -> None:
         hour = self.cfg.monitor.daily_report_hour
@@ -185,85 +261,13 @@ class Monitor:
 
     async def send_daily_report(self) -> None:
         now = int(time.time())
-        stats = self.storage.get_pppoe_stats()
-        down_events = self.storage.count_events_since(now - 86400, "down")
-        top_users = self.storage.top_down_users(now - 86400)
         report_date = datetime.now(_TZ).strftime("%d %B %Y")
-        await self._notify(fmt_daily_report(self.cfg.instance_name, stats, down_events, top_users, report_date))
-
-    async def _tick_health(self) -> None:
-        if not self.cfg.health.enabled:
-            return
-        ifaces, defaults = await self.mt.snapshot_health()
-        now = int(time.time())
-
-        # --- Interface monitoring ---
-        if self.cfg.health.notify_interface:
-            allowed_types = set(self.cfg.health.interface_types)
-            for iface in ifaces:
-                if iface.disabled:
-                    continue
-                if allowed_types and iface.type not in allowed_types:
-                    continue
-                is_up = iface.running
-                prev = self.storage.get_iface_state(iface.name)
-
-                if prev is None:
-                    # Baseline pertama — catat tanpa kirim notif
-                    self.storage.upsert_iface_state(
-                        name=iface.name,
-                        is_up=is_up,
-                        ts=now,
-                        notified_state=int(is_up),
-                        ever_up=is_up,
-                    )
-                    continue
-
-                was_up = bool(prev["is_up"])
-                ever_up = bool(prev["ever_up"]) or is_up
-                last_notified = prev["last_notified_state"]
-
-                if is_up != was_up:
-                    self.storage.upsert_iface_state(
-                        name=iface.name,
-                        is_up=is_up,
-                        ts=now,
-                        notified_state=None,
-                        ever_up=ever_up,
-                    )
-
-                # Kirim notif HANYA kalau interface ini pernah running (skip yg belum pernah dipakai)
-                if not ever_up:
-                    continue
-
-                if is_up and last_notified != 1:
-                    await self._notify(fmt_iface_up(iface.name, self.cfg.instance_name))
-                    self.storage.mark_iface_notified(iface.name, 1)
-                elif not is_up and last_notified != 0:
-                    await self._notify(fmt_iface_down(iface.name, self.cfg.instance_name))
-                    self.storage.mark_iface_notified(iface.name, 0)
-
-        # --- Internet monitoring (default route active) ---
-        if self.cfg.health.notify_internet and defaults:
-            # Anggap internet UP kalau ADA default route yang active
-            up_routes = [d for d in defaults if d.active]
-            is_up = len(up_routes) > 0
-            gateway = (up_routes[0].gateway if up_routes else defaults[0].gateway) or "-"
-            prev = self.storage.get_sys_state("internet")
-
-            if prev is None:
-                self.storage.upsert_sys_state("internet", is_up, now, int(is_up), gateway)
-            else:
-                was_up = bool(prev["is_up"])
-                last_notified = prev["last_notified_state"]
-                if is_up != was_up:
-                    self.storage.upsert_sys_state("internet", is_up, now, None, gateway)
-                if is_up and last_notified != 1:
-                    await self._notify(fmt_internet_up(self.cfg.instance_name, gateway))
-                    self.storage.mark_sys_notified("internet", 1)
-                elif not is_up and last_notified != 0:
-                    await self._notify(fmt_internet_down(self.cfg.instance_name, gateway))
-                    self.storage.mark_sys_notified("internet", 0)
+        for sc, _ in self.clients:
+            ss = ServerStorage(self.storage, sc.name)
+            stats = ss.get_pppoe_stats()
+            down_events = ss.count_events_since(now - 86400, "down")
+            top_users = ss.top_down_users(now - 86400)
+            await self._notify(fmt_daily_report(sc.name, stats, down_events, top_users, report_date))
 
     async def _notify(self, text: str) -> None:
         try:

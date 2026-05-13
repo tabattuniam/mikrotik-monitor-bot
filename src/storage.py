@@ -185,30 +185,107 @@ class Storage:
             )
 
     # ---- stats for reports ----
-    def get_pppoe_stats(self) -> dict:
+    def get_pppoe_stats(self, prefix: str = "") -> dict:
         with self._conn() as c:
-            row = c.execute(
-                "SELECT COUNT(*) as total, "
-                "SUM(is_online) as online, "
-                "SUM(1 - is_online) as offline "
-                "FROM pppoe_state"
-            ).fetchone()
+            if prefix:
+                row = c.execute(
+                    "SELECT COUNT(*) as total, SUM(is_online) as online, SUM(1-is_online) as offline "
+                    "FROM pppoe_state WHERE name LIKE ?", (prefix + "%",)
+                ).fetchone()
+            else:
+                row = c.execute(
+                    "SELECT COUNT(*) as total, SUM(is_online) as online, SUM(1-is_online) as offline "
+                    "FROM pppoe_state"
+                ).fetchone()
             return {"total": row["total"] or 0, "online": row["online"] or 0, "offline": row["offline"] or 0}
 
-    def count_events_since(self, since_ts: int, event: str) -> int:
+    def count_events_since(self, since_ts: int, event: str, prefix: str = "") -> int:
         with self._conn() as c:
-            row = c.execute(
-                "SELECT COUNT(*) as cnt FROM event_log WHERE ts >= ? AND event = ?",
-                (since_ts, event),
-            ).fetchone()
+            if prefix:
+                row = c.execute(
+                    "SELECT COUNT(*) as cnt FROM event_log WHERE ts >= ? AND event = ? AND name LIKE ?",
+                    (since_ts, event, prefix + "%"),
+                ).fetchone()
+            else:
+                row = c.execute(
+                    "SELECT COUNT(*) as cnt FROM event_log WHERE ts >= ? AND event = ?",
+                    (since_ts, event),
+                ).fetchone()
             return row["cnt"] if row else 0
 
-    def top_down_users(self, since_ts: int, limit: int = 5) -> list[dict]:
+    def top_down_users(self, since_ts: int, limit: int = 5, prefix: str = "") -> list[dict]:
         with self._conn() as c:
-            rows = c.execute(
-                "SELECT name, COUNT(*) as cnt FROM event_log "
-                "WHERE ts >= ? AND event = 'down' "
-                "GROUP BY name ORDER BY cnt DESC LIMIT ?",
-                (since_ts, limit),
-            ).fetchall()
-            return [dict(r) for r in rows]
+            if prefix:
+                rows = c.execute(
+                    "SELECT name, COUNT(*) as cnt FROM event_log "
+                    "WHERE ts >= ? AND event = 'down' AND name LIKE ? "
+                    "GROUP BY name ORDER BY cnt DESC LIMIT ?",
+                    (since_ts, prefix + "%", limit),
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT name, COUNT(*) as cnt FROM event_log "
+                    "WHERE ts >= ? AND event = 'down' "
+                    "GROUP BY name ORDER BY cnt DESC LIMIT ?",
+                    (since_ts, limit),
+                ).fetchall()
+            result = []
+            for r in rows:
+                name = r["name"]
+                if prefix and name.startswith(prefix):
+                    name = name[len(prefix):]
+                result.append({"name": name, "cnt": r["cnt"]})
+            return result
+
+
+class ServerStorage:
+    """Proxy Storage yang namespace semua key dengan nama server."""
+
+    def __init__(self, storage: Storage, server_name: str):
+        self._s = storage
+        self._p = server_name + ":"
+
+    def get_state(self, name: str) -> dict | None:
+        return self._s.get_state(self._p + name)
+
+    def upsert_state(
+        self, name: str, is_online: bool, ts: int, last_address: str | None, notified_state: int | None
+    ) -> None:
+        return self._s.upsert_state(self._p + name, is_online, ts, last_address, notified_state)
+
+    def mark_notified(self, name: str, notified_state: int) -> None:
+        return self._s.mark_notified(self._p + name, notified_state)
+
+    def log_event(self, name: str, event: str, ts: int) -> None:
+        return self._s.log_event(self._p + name, event, ts)
+
+    def get_iface_state(self, name: str) -> dict | None:
+        return self._s.get_iface_state(self._p + name)
+
+    def upsert_iface_state(
+        self, name: str, is_up: bool, ts: int, notified_state: int | None, ever_up: bool
+    ) -> None:
+        return self._s.upsert_iface_state(self._p + name, is_up, ts, notified_state, ever_up)
+
+    def mark_iface_notified(self, name: str, notified_state: int) -> None:
+        return self._s.mark_iface_notified(self._p + name, notified_state)
+
+    def get_sys_state(self, key: str) -> dict | None:
+        return self._s.get_sys_state(self._p + key)
+
+    def upsert_sys_state(
+        self, key: str, is_up: bool, ts: int, notified_state: int | None, detail: str | None
+    ) -> None:
+        return self._s.upsert_sys_state(self._p + key, is_up, ts, notified_state, detail)
+
+    def mark_sys_notified(self, key: str, notified_state: int) -> None:
+        return self._s.mark_sys_notified(self._p + key, notified_state)
+
+    def get_pppoe_stats(self) -> dict:
+        return self._s.get_pppoe_stats(self._p)
+
+    def count_events_since(self, since_ts: int, event: str) -> int:
+        return self._s.count_events_since(since_ts, event, self._p)
+
+    def top_down_users(self, since_ts: int, limit: int = 5) -> list[dict]:
+        return self._s.top_down_users(since_ts, limit, self._p)

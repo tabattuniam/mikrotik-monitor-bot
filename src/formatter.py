@@ -115,10 +115,18 @@ def fmt_user_info(secret: PppSecret, active: PppActive | None, customer: Custome
     return "\n".join(lines)
 
 
-def fmt_down_alert(secret: PppSecret, last_ip: str | None, down_since: int, customer: Customer | None) -> str:
+def fmt_down_alert(
+    secret: PppSecret,
+    last_ip: str | None,
+    down_since: int,
+    customer: Customer | None,
+    server_name: str = "",
+) -> str:
     ts = datetime.fromtimestamp(down_since).strftime("%Y-%m-%d %H:%M:%S")
     customer_summary = _customer_short(customer)
     extras = []
+    if server_name:
+        extras.append(f"📡 Server: <b>{_esc(server_name)}</b>")
     if customer:
         if customer.phone:
             extras.append(f"📞 <code>{_esc(customer.phone)}</code>")
@@ -139,12 +147,19 @@ def fmt_down_alert(secret: PppSecret, last_ip: str | None, down_since: int, cust
     )
 
 
-def fmt_up_alert(secret: PppSecret, active: PppActive, customer: Customer | None) -> str:
+def fmt_up_alert(
+    secret: PppSecret,
+    active: PppActive,
+    customer: Customer | None,
+    server_name: str = "",
+) -> str:
     customer_summary = _customer_short(customer)
+    server_line = f"\n📡 Server: <b>{_esc(server_name)}</b>" if server_name else ""
     return (
         f"🟢 <b>PPPoE UP</b>\n"
         f"User: <code>{_esc(secret.name)}</code>\n"
-        f"Pelanggan: {customer_summary}\n"
+        f"Pelanggan: {customer_summary}"
+        f"{server_line}\n"
         f"IP: <code>{_esc(active.address)}</code>"
     )
 

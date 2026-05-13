@@ -44,7 +44,8 @@ async def main_async(config_path: str) -> None:
     log = logging.getLogger("main")
     log.info("Starting instance: %s", cfg.instance_name)
 
-    mt = MikrotikClient(cfg.mikrotik)
+    clients = [(sc, MikrotikClient(sc)) for sc in cfg.servers]
+    log.info("Loaded %d server(s): %s", len(clients), [sc.name for sc in cfg.servers])
     storage = Storage(cfg.storage.db_path)
     bot = Bot(token=cfg.telegram.bot_token, default=DefaultBotProperties(parse_mode="HTML"))
     directory = CustomerDirectory(
@@ -55,8 +56,8 @@ async def main_async(config_path: str) -> None:
         await directory.start_auto_refresh()
     else:
         log.info("Customer directory disabled — bot tetap jalan tanpa data pelanggan")
-    monitor = Monitor(cfg, mt, storage, bot, directory)
-    dp = build_dispatcher(cfg, mt, directory, storage, monitor)
+    monitor = Monitor(cfg, clients, storage, bot, directory)
+    dp = build_dispatcher(cfg, clients, directory, storage, monitor)
 
     await monitor.start()
 
