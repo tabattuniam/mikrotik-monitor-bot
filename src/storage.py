@@ -183,3 +183,32 @@ class Storage:
                 "UPDATE system_state SET last_notified_state = ? WHERE key = ?",
                 (notified_state, key),
             )
+
+    # ---- stats for reports ----
+    def get_pppoe_stats(self) -> dict:
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT COUNT(*) as total, "
+                "SUM(is_online) as online, "
+                "SUM(1 - is_online) as offline "
+                "FROM pppoe_state"
+            ).fetchone()
+            return {"total": row["total"] or 0, "online": row["online"] or 0, "offline": row["offline"] or 0}
+
+    def count_events_since(self, since_ts: int, event: str) -> int:
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT COUNT(*) as cnt FROM event_log WHERE ts >= ? AND event = ?",
+                (since_ts, event),
+            ).fetchone()
+            return row["cnt"] if row else 0
+
+    def top_down_users(self, since_ts: int, limit: int = 5) -> list[dict]:
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT name, COUNT(*) as cnt FROM event_log "
+                "WHERE ts >= ? AND event = 'down' "
+                "GROUP BY name ORDER BY cnt DESC LIMIT ?",
+                (since_ts, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]

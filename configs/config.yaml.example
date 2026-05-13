@@ -26,6 +26,10 @@ monitor:
   notify_on_up: true
   # Hanya kirim notifikasi setelah down selama N detik (hindari flap notif)
   down_grace_seconds: 60
+  # Alert massal — kirim peringatan 🚨 kalau offline >= threshold sekaligus (0 = nonaktif)
+  mass_down_threshold: 5
+  # Jam laporan harian otomatis (WIB, format 24 jam). -1 untuk nonaktifkan.
+  daily_report_hour: 7
 
 storage:
   db_path: "/var/lib/mikrotik-bot/sektor-a.db"

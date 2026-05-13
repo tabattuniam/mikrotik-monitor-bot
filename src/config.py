@@ -25,6 +25,8 @@ class MonitorConfig:
     notify_on_down: bool
     notify_on_up: bool
     down_grace_seconds: int
+    mass_down_threshold: int = 5
+    daily_report_hour: int = 7
 
 
 @dataclass

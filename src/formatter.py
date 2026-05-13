@@ -205,6 +205,54 @@ def fmt_internet_up(instance_name: str, gateway: str) -> str:
     )
 
 
+def fmt_mass_down_alert(offline_count: int, total: int, instance_name: str, threshold: int) -> str:
+    return (
+        f"🚨 <b>GANGGUAN MASSAL</b>\n"
+        f"Mikrotik: <b>{_esc(instance_name)}</b>\n"
+        f"Offline: <b>{offline_count}</b> dari {total} pelanggan\n"
+        f"<i>Threshold alert: {threshold}+ offline sekaligus</i>"
+    )
+
+
+def fmt_mass_down_recovery(offline_count: int, total: int, instance_name: str) -> str:
+    return (
+        f"✅ <b>JARINGAN NORMAL KEMBALI</b>\n"
+        f"Mikrotik: <b>{_esc(instance_name)}</b>\n"
+        f"Offline sekarang: <b>{offline_count}</b> dari {total} pelanggan"
+    )
+
+
+def fmt_daily_report(
+    instance_name: str,
+    stats: dict,
+    down_events_24h: int,
+    top_users: list[dict],
+    report_date: str,
+) -> str:
+    total = stats.get("total") or 0
+    online = stats.get("online") or 0
+    offline = stats.get("offline") or 0
+    uptime_pct = round(online / total * 100, 1) if total > 0 else 0
+    lines = [
+        f"📊 <b>Laporan Harian</b>",
+        f"Mikrotik: <b>{_esc(instance_name)}</b>",
+        f"Tanggal: {_esc(report_date)}",
+        f"",
+        f"🟢 Online: <b>{online}</b>",
+        f"🔴 Offline: <b>{offline}</b>",
+        f"📡 Total terpantau: <b>{total}</b>",
+        f"⏱ Uptime saat ini: <b>{uptime_pct}%</b>",
+        f"",
+        f"📉 Disconnect 24 jam terakhir: <b>{down_events_24h}x</b>",
+    ]
+    if top_users:
+        lines.append("")
+        lines.append("🔁 Paling sering disconnect:")
+        for u in top_users:
+            lines.append(f"  • <code>{_esc(u['name'])}</code> — {u['cnt']}x")
+    return "\n".join(lines)
+
+
 def fmt_search_results(customers: list[Customer]) -> str:
     if not customers:
         return "❓ Tidak ada pelanggan yang cocok"

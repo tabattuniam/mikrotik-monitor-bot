@@ -55,8 +55,8 @@ async def main_async(config_path: str) -> None:
         await directory.start_auto_refresh()
     else:
         log.info("Customer directory disabled — bot tetap jalan tanpa data pelanggan")
-    dp = build_dispatcher(cfg, mt, directory)
     monitor = Monitor(cfg, mt, storage, bot, directory)
+    dp = build_dispatcher(cfg, mt, directory, storage, monitor)
 
     await monitor.start()
 

@@ -17,6 +17,7 @@ from .formatter import (
     fmt_user_status,
 )
 from .mikrotik import MikrotikClient
+from .storage import Storage
 
 log = logging.getLogger(__name__)
 
@@ -29,11 +30,12 @@ HELP_TEXT = (
     "• <code>/online</code> — daftar PPPoE yang sedang online\n"
     "• <code>/offline</code> — daftar PPPoE yang sedang offline\n"
     "• <code>/cari &lt;kata&gt;</code> — cari pelanggan by nama/username\n"
+    "• <code>/laporan</code> — laporan harian sekarang\n"
     "• <code>/help</code> — pesan ini\n"
 )
 
 
-def build_dispatcher(cfg: AppConfig, mt: MikrotikClient, directory: CustomerDirectory) -> Dispatcher:
+def build_dispatcher(cfg: AppConfig, mt: MikrotikClient, directory: CustomerDirectory, storage: Storage, monitor) -> Dispatcher:
     dp = Dispatcher()
     allowed_chat = cfg.telegram.group_chat_id
 
@@ -156,6 +158,16 @@ def build_dispatcher(cfg: AppConfig, mt: MikrotikClient, directory: CustomerDire
         active_names = {a.name for a in actives}
         offline_secrets = [s for s in secrets if s.name not in active_names]
         await msg.answer(fmt_offline_list(offline_secrets, directory), parse_mode="HTML")
+
+    @dp.message(Command("laporan"))
+    async def cmd_laporan(msg: Message):
+        if not is_allowed(msg):
+            return
+        try:
+            await monitor.send_daily_report()
+        except Exception:
+            log.exception("Gagal kirim laporan")
+            await msg.answer("⚠️ Gagal mengambil data laporan.")
 
     return dp
 
