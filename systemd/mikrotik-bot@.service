@@ -1,0 +1,23 @@
+[Unit]
+Description=Mikrotik Monitor Bot (instance %i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/projects/mikrotik-monitor-bot
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/ubuntu/projects/mikrotik-monitor-bot/.venv/bin/python -m src.main /home/ubuntu/projects/mikrotik-monitor-bot/configs/%i.yaml
+Restart=on-failure
+RestartSec=10s
+# Restart juga kalau exit normal (mis. crash internal yg keluar exit 0)
+SuccessExitStatus=143
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

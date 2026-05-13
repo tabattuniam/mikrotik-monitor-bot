@@ -1,0 +1,48 @@
+# Konfigurasi bot per sektor.
+# Copy file ini menjadi nama sektor, contoh: sektor-a.yaml
+
+instance_name: "Sektor A"
+
+mikrotik:
+  host: "10.10.0.1"        # IP Mikrotik (via VPN)
+  port: 8728               # API port (gunakan 8729 kalau SSL/API-SSL)
+  username: "monitorbot"   # User Mikrotik read-only
+  password: "ganti-password"
+  use_tls: false
+  timeout: 10              # detik
+
+telegram:
+  bot_token: "1234567:ABC..."     # Token dari @BotFather
+  group_chat_id: -1001234567890   # Chat ID grup teknisi (negatif untuk supergroup)
+  # Untuk dapat chat_id grup:
+  #   1) Tambahkan bot ke grup
+  #   2) Kirim pesan apa saja di grup
+  #   3) Buka: https://api.telegram.org/bot<TOKEN>/getUpdates
+  #   4) Cari "chat":{"id": -100... } itulah chat_id-nya
+
+monitor:
+  poll_interval_seconds: 30    # Polling tiap berapa detik
+  notify_on_down: true
+  notify_on_up: true
+  # Hanya kirim notifikasi setelah down selama N detik (hindari flap notif)
+  down_grace_seconds: 60
+
+storage:
+  db_path: "/var/lib/mikrotik-bot/sektor-a.db"
+
+logging:
+  level: "INFO"                # DEBUG / INFO / WARNING / ERROR
+  file: "/var/log/mikrotik-bot/sektor-a.log"
+
+customers:
+  enabled: false                          # set true untuk aktifkan directory pelanggan
+  source_url: ""                          # URL CSV (Google Drive: gunakan format ?export=download&id=...&confirm=t)
+  refresh_seconds: 21600                  # refresh tiap berapa detik (default 6 jam)
+  # Header CSV yang dibaca: Username, Nama, Telepon, ODP, Area, Paket, Status,
+  #                          Alamat, Desa, Kecamatan, Kota, "Jatuh Tempo"
+
+health:
+  enabled: true
+  notify_interface: true                  # alert ethernet/sfp UP/DOWN
+  notify_internet: true                   # alert internet outage (default route inactive)
+  interface_types: ["ether", "sfp"]       # type interface yg dimonitor

@@ -1,0 +1,185 @@
+"""SQLite storage untuk menyimpan state online/offline pelanggan.
+
+Cukup ringan — 1 tabel saja. State dipakai monitor untuk deteksi transisi up/down.
+"""
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS pppoe_state (
+    name TEXT PRIMARY KEY,
+    is_online INTEGER NOT NULL,
+    last_change_ts INTEGER NOT NULL,
+    last_notified_state INTEGER,
+    last_address TEXT
+);
+
+CREATE TABLE IF NOT EXISTS event_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    event TEXT NOT NULL,       -- 'up' / 'down'
+    ts INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_event_log_name_ts ON event_log(name, ts);
+
+CREATE TABLE IF NOT EXISTS interface_state (
+    name TEXT PRIMARY KEY,
+    is_up INTEGER NOT NULL,            -- 1=running, 0=not running
+    last_change_ts INTEGER NOT NULL,
+    last_notified_state INTEGER,
+    ever_up INTEGER NOT NULL DEFAULT 0 -- pernah running? cegah alert palsu untuk port yang belum dipakai
+);
+
+CREATE TABLE IF NOT EXISTS system_state (
+    key TEXT PRIMARY KEY,              -- 'internet'
+    is_up INTEGER NOT NULL,
+    last_change_ts INTEGER NOT NULL,
+    last_notified_state INTEGER,
+    detail TEXT                        -- e.g. nama gateway terakhir
+);
+"""
+
+
+class Storage:
+    def __init__(self, db_path: str):
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.db_path = db_path
+        with self._conn() as c:
+            c.executescript(SCHEMA)
+
+    @contextmanager
+    def _conn(self):
+        conn = sqlite3.connect(self.db_path, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    def get_state(self, name: str) -> dict | None:
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT name, is_online, last_change_ts, last_notified_state, last_address "
+                "FROM pppoe_state WHERE name = ?",
+                (name,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_state(
+        self,
+        name: str,
+        is_online: bool,
+        ts: int,
+        last_address: str | None,
+        notified_state: int | None,
+    ) -> None:
+        with self._conn() as c:
+            c.execute(
+                """
+                INSERT INTO pppoe_state(name, is_online, last_change_ts, last_notified_state, last_address)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    is_online = excluded.is_online,
+                    last_change_ts = excluded.last_change_ts,
+                    last_notified_state = COALESCE(excluded.last_notified_state, pppoe_state.last_notified_state),
+                    last_address = COALESCE(excluded.last_address, pppoe_state.last_address)
+                """,
+                (name, int(is_online), ts, notified_state, last_address),
+            )
+
+    def mark_notified(self, name: str, notified_state: int) -> None:
+        with self._conn() as c:
+            c.execute(
+                "UPDATE pppoe_state SET last_notified_state = ? WHERE name = ?",
+                (notified_state, name),
+            )
+
+    def log_event(self, name: str, event: str, ts: int) -> None:
+        with self._conn() as c:
+            c.execute(
+                "INSERT INTO event_log(name, event, ts) VALUES (?, ?, ?)",
+                (name, event, ts),
+            )
+
+    # ---- interface_state ----
+    def get_iface_state(self, name: str) -> dict | None:
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT name, is_up, last_change_ts, last_notified_state, ever_up "
+                "FROM interface_state WHERE name = ?",
+                (name,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_iface_state(
+        self,
+        name: str,
+        is_up: bool,
+        ts: int,
+        notified_state: int | None,
+        ever_up: bool,
+    ) -> None:
+        with self._conn() as c:
+            c.execute(
+                """
+                INSERT INTO interface_state(name, is_up, last_change_ts, last_notified_state, ever_up)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    is_up = excluded.is_up,
+                    last_change_ts = excluded.last_change_ts,
+                    last_notified_state = COALESCE(excluded.last_notified_state, interface_state.last_notified_state),
+                    ever_up = MAX(excluded.ever_up, interface_state.ever_up)
+                """,
+                (name, int(is_up), ts, notified_state, int(ever_up)),
+            )
+
+    def mark_iface_notified(self, name: str, notified_state: int) -> None:
+        with self._conn() as c:
+            c.execute(
+                "UPDATE interface_state SET last_notified_state = ? WHERE name = ?",
+                (notified_state, name),
+            )
+
+    # ---- system_state (internet, dll) ----
+    def get_sys_state(self, key: str) -> dict | None:
+        with self._conn() as c:
+            row = c.execute(
+                "SELECT key, is_up, last_change_ts, last_notified_state, detail "
+                "FROM system_state WHERE key = ?",
+                (key,),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def upsert_sys_state(
+        self,
+        key: str,
+        is_up: bool,
+        ts: int,
+        notified_state: int | None,
+        detail: str | None,
+    ) -> None:
+        with self._conn() as c:
+            c.execute(
+                """
+                INSERT INTO system_state(key, is_up, last_change_ts, last_notified_state, detail)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                    is_up = excluded.is_up,
+                    last_change_ts = excluded.last_change_ts,
+                    last_notified_state = COALESCE(excluded.last_notified_state, system_state.last_notified_state),
+                    detail = COALESCE(excluded.detail, system_state.detail)
+                """,
+                (key, int(is_up), ts, notified_state, detail),
+            )
+
+    def mark_sys_notified(self, key: str, notified_state: int) -> None:
+        with self._conn() as c:
+            c.execute(
+                "UPDATE system_state SET last_notified_state = ? WHERE key = ?",
+                (notified_state, key),
+            )
