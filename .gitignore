@@ -1,12 +1,9 @@
+# Python
 __pycache__/
 *.pyc
-*.pyo
 .venv/
 venv/
-*.db
-*.db-journal
-configs/*.yaml
-!configs/*.example
-.env
 *.log
-data/
+.env
+configs/secret*
+
