@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Edit' if sv else 'Tambah' }} Server — MikroTik Monitor{% endblock %}
+{% block header %}{{ '✏️ Edit Server' if sv else '➕ Tambah Server MikroTik' }}{% endblock %}
+
+{% block topbar_actions %}
+<a href="/servers" class="btn-secondary">← Kembali</a>
+{% endblock %}
+
+{% block content %}
+<div style="display:grid;grid-template-columns:1fr 380px;gap:20px;align-items:start;">
+
+  <!-- Form -->
+  <div class="card">
+    <form method="post">
+      <h3 style="font-size:14px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin:0 0 16px;">Konfigurasi Server</h3>
+
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div>
+          <label class="form-label">Nama Server *</label>
+          <input type="text" name="name" value="{{ sv.name if sv else '' }}"
+            placeholder="Contoh: RB SERVER PERINTIS" required class="form-input">
+          <p class="form-hint">Nama identifikasi server (tampil di notifikasi bot)</p>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 120px;gap:12px;">
+          <div>
+            <label class="form-label">Host / IP *</label>
+            <input type="text" name="host" value="{{ sv.host if sv else '' }}"
+              placeholder="165.101.43.79 atau domain.com" required class="form-input">
+          </div>
+          <div>
+            <label class="form-label">Port *</label>
+            <input type="number" name="port" value="{{ sv.port if sv else 8728 }}"
+              min="1" max="65535" required class="form-input">
+            <p class="form-hint">Default: 8728</p>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div>
+            <label class="form-label">Username *</label>
+            <input type="text" name="username" value="{{ sv.username if sv else '' }}"
+              placeholder="botku" required class="form-input">
+          </div>
+          <div>
+            <label class="form-label">Password *</label>
+            <input type="text" name="password" value="{{ sv.password if sv else '' }}"
+              placeholder="password" required class="form-input">
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:120px 1fr;gap:12px;align-items:end;">
+          <div>
+            <label class="form-label">Timeout (detik)</label>
+            <input type="number" name="timeout" value="{{ sv.timeout if sv else 15 }}"
+              min="5" max="120" class="form-input">
+          </div>
+          <div style="padding-bottom:2px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;">
+              <input type="checkbox" name="use_tls" value="1"
+                {% if sv and sv.use_tls %}checked{% endif %}
+                style="width:16px;height:16px;accent-color:#3b82f6;">
+              <span style="font-size:13px;color:#475569;">Gunakan TLS (port 8729)</span>
+            </label>
+          </div>
+        </div>
+
+        {% if sv %}
+        <div>
+          <label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:9px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;">
+            <input type="checkbox" name="enabled" value="1"
+              {% if sv.enabled %}checked{% endif %}
+              style="width:16px;height:16px;accent-color:#3b82f6;">
+            <span style="font-size:13px;color:#475569;">Server aktif (dimonitor oleh bot)</span>
+          </label>
+        </div>
+        {% endif %}
+      </div>
+
+      <div style="margin-top:20px;display:flex;gap:10px;align-items:center;">
+        <button type="submit" class="btn-primary">
+          <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 7H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-3m-1 4l-3 3m0 0l-3-3m3 3V4"/></svg>
+          {{ 'Simpan Perubahan' if sv else 'Tambah Server' }}
+        </button>
+        <a href="/servers" class="btn-secondary">Batal</a>
+        {% if sv %}
+        <button type="button" onclick="testConn('/servers/{{ sv.id }}/test', this)" class="btn-secondary" style="margin-left:auto;">🔌 Test Koneksi</button>
+        {% endif %}
+      </div>
+    </form>
+  </div>
+
+  <!-- Sidebar: OLT List (edit mode) or Help -->
+  <div style="display:flex;flex-direction:column;gap:16px;">
+    {% if sv %}
+    <div class="card" style="padding:0;overflow:hidden;">
+      <div style="padding:14px 16px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;">
+        <span style="font-size:13px;font-weight:600;color:#1e293b;">🔌 OLT Terhubung</span>
+        <a href="/servers/{{ sv.id }}/olts/add" class="btn-success" style="padding:4px 10px;font-size:11px;">+ OLT</a>
+      </div>
+      {% if olts %}
+      {% for o in olts %}
+      <div class="table-row" style="flex-direction:column;align-items:flex-start;gap:4px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+          <div style="display:flex;align-items:center;gap:6px;">
+            {% if o.enabled %}<span class="badge-up" style="font-size:10px;">Aktif</span>{% else %}<span class="badge-disabled" style="font-size:10px;">Off</span>{% endif %}
+            <span style="font-weight:600;font-size:13px;">{{ o.name or 'OLT' }}</span>
+          </div>
+          <div style="display:flex;gap:4px;">
+            <button onclick="testConn('/olts/{{ o.id }}/test', this)" class="btn-secondary" style="font-size:10px;padding:3px 8px;">Test</button>
+            <a href="/olts/{{ o.id }}/edit" class="btn-secondary" style="font-size:10px;padding:3px 8px;">Edit</a>
+          </div>
+        </div>
+        <code style="font-size:11px;color:#64748b;">{{ o.host }}:{{ o.port }}</code>
+      </div>
+      {% endfor %}
+      {% else %}
+      <div style="padding:16px;font-size:12px;color:#f59e0b;text-align:center;">
+        ⚠️ Belum ada OLT
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+
+    <div class="card" style="background:#eff6ff;border-color:#bfdbfe;">
+      <h3 style="font-size:13px;font-weight:600;color:#1d4ed8;margin:0 0 8px;">ℹ️ Panduan Koneksi</h3>
+      <ul style="font-size:12px;color:#1e40af;margin:0;padding-left:16px;line-height:1.8;">
+        <li>Port default MikroTik API: <b>8728</b></li>
+        <li>Port TLS: <b>8729</b></li>
+        <li>Aktifkan API di MikroTik: <code>IP → Services → API</code></li>
+        <li>Buat user dengan policy <code>read, write, api</code></li>
+      </ul>
+    </div>
+  </div>
+
+</div>
+{% endblock %}

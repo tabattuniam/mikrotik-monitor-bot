@@ -42,7 +42,17 @@ def _customer_block(c: Customer | None) -> str:
     return "\n".join(lines)
 
 
-def fmt_user_status(secret: PppSecret, active: PppActive | None, customer: Customer | None) -> str:
+def _clean_port(port: str) -> str:
+    """Strip server prefix dari port key: 'RB SERVER X:0/1:1' → '0/1:1'."""
+    slash = port.find("/")
+    if slash > 0:
+        colon = port.rfind(":", 0, slash)
+        if colon >= 0:
+            return port[colon + 1:]
+    return port
+
+
+def fmt_user_status(secret: PppSecret, active: PppActive | None, customer: Customer | None, onu_info: dict | None = None) -> str:
     """Output untuk /cek — ringkas tapi informatif."""
     if active is None:
         if secret.disabled:
@@ -69,13 +79,14 @@ def fmt_user_status(secret: PppSecret, active: PppActive | None, customer: Custo
         f"Profile: <code>{_esc(secret.profile)}</code>\n"
         f"Status: {conn_status}"
         f"{conn_info}"
+        f"{_onu_block(onu_info, for_up_alert=(active is not None), show_diagnosis=(active is None))}"
     )
 
 
-def fmt_user_info(secret: PppSecret, active: PppActive | None, customer: Customer | None) -> str:
+def fmt_user_info(secret: PppSecret, active: PppActive | None, customer: Customer | None, onu_info: dict | None = None) -> str:
     """Output untuk /info — detail lengkap."""
     if customer is None:
-        return fmt_user_status(secret, active, None)
+        return fmt_user_status(secret, active, None, onu_info)
 
     if active is None:
         conn = "🚫 DISABLED" if secret.disabled else "🔴 OFFLINE"
@@ -112,7 +123,50 @@ def fmt_user_info(secret: PppSecret, active: PppActive | None, customer: Custome
     lines.append("")
     lines.append(f"Profile: <code>{_esc(secret.profile)}</code>")
     lines.append(f"Koneksi: {conn}{conn_info}")
+    if onu_info:
+        lines.append(_onu_block(onu_info, for_up_alert=(active is not None), show_diagnosis=(active is None)).lstrip("\n"))
     return "\n".join(lines)
+
+
+def _onu_block(onu_info: dict | None, for_up_alert: bool = False, show_diagnosis: bool = True) -> str:
+    """Block info ONU lengkap untuk alert PPPoE (down/up) dan /cek."""
+    if not onu_info:
+        return ""
+    is_up = bool(onu_info.get("is_up"))
+    port = _clean_port(onu_info.get("port", ""))
+    rx = onu_info.get("rx_power", "--")
+    onu_name = onu_info.get("onu_name", "")
+    name_part = f" ({_esc(onu_name)})" if onu_name and onu_name.upper() != "NA" else ""
+
+    if is_up:
+        rx_warn = ""
+        try:
+            rx_val = float(rx)
+            if rx_val < -27:
+                rx_warn = " ⚠️ sinyal lemah!"
+            elif rx_val < -24:
+                rx_warn = " (sinyal cukup)"
+        except (ValueError, TypeError):
+            pass
+        diagnosis = ""
+        if show_diagnosis and not for_up_alert:
+            diagnosis = "\n💡 Penyebab: masalah PPPoE/autentikasi/router"
+        return (
+            f"\n─────────────────\n"
+            f"🔌 ONU: <code>{_esc(port)}</code>{name_part}\n"
+            f"Status: 🟢 Online\n"
+            f"Redaman: <code>{_esc(rx)} dBm</code>{rx_warn}"
+            f"{diagnosis}"
+        )
+    else:
+        diagnosis = "\n⚠️ Penyebab: gangguan fiber/kabel/ONT" if show_diagnosis else ""
+        return (
+            f"\n─────────────────\n"
+            f"🔌 ONU: <code>{_esc(port)}</code>{name_part}\n"
+            f"Status: 🔴 <b>OFFLINE</b>\n"
+            f"Redaman: <code>--</code> (tidak ada sinyal)"
+            f"{diagnosis}"
+        )
 
 
 def fmt_down_alert(
@@ -121,27 +175,31 @@ def fmt_down_alert(
     down_since: int,
     customer: Customer | None,
     server_name: str = "",
+    onu_info: dict | None = None,
 ) -> str:
-    ts = datetime.fromtimestamp(down_since).strftime("%Y-%m-%d %H:%M:%S")
+    ts = datetime.fromtimestamp(down_since).strftime("%d/%m/%Y %H:%M:%S")
     customer_summary = _customer_short(customer)
     extras = []
     if server_name:
-        extras.append(f"📡 Server: <b>{_esc(server_name)}</b>")
+        extras.append(f"📡 <b>{_esc(server_name)}</b>")
     if customer:
         if customer.phone:
             extras.append(f"📞 <code>{_esc(customer.phone)}</code>")
         if customer.odp:
-            extras.append(f"🔌 ODP <code>{_esc(customer.odp)}</code>")
+            extras.append(f"ODP: <code>{_esc(customer.odp)}</code>")
         if customer.alamat or customer.desa:
             addr = ", ".join(p for p in [customer.alamat, customer.desa] if p)
             extras.append(f"🏠 {_esc(addr)}")
-    extra_block = ("\n" + "\n".join(extras)) if extras else ""
+    extra_block = ("\n" + " | ".join(extras)) if extras else ""
+    onu_block = _onu_block(onu_info)
 
     return (
         f"🔴 <b>PPPoE DOWN</b>\n"
         f"User: <code>{_esc(secret.name)}</code>\n"
         f"Pelanggan: {customer_summary}"
-        f"{extra_block}\n"
+        f"{extra_block}"
+        f"{onu_block}\n"
+        f"─────────────────\n"
         f"IP terakhir: <code>{_esc(last_ip or '-')}</code>\n"
         f"Sejak: <code>{ts}</code>"
     )
@@ -152,15 +210,33 @@ def fmt_up_alert(
     active: PppActive,
     customer: Customer | None,
     server_name: str = "",
+    onu_info: dict | None = None,
 ) -> str:
     customer_summary = _customer_short(customer)
-    server_line = f"\n📡 Server: <b>{_esc(server_name)}</b>" if server_name else ""
+    extras = []
+    if server_name:
+        extras.append(f"📡 <b>{_esc(server_name)}</b>")
+    if customer:
+        if customer.phone:
+            extras.append(f"📞 <code>{_esc(customer.phone)}</code>")
+        if customer.odp:
+            extras.append(f"ODP: <code>{_esc(customer.odp)}</code>")
+        if customer.alamat or customer.desa:
+            addr = ", ".join(p for p in [customer.alamat, customer.desa] if p)
+            extras.append(f"🏠 {_esc(addr)}")
+    extra_block = ("\n" + " | ".join(extras)) if extras else ""
+    onu_block = _onu_block(onu_info, for_up_alert=True)
+
     return (
         f"🟢 <b>PPPoE UP</b>\n"
         f"User: <code>{_esc(secret.name)}</code>\n"
         f"Pelanggan: {customer_summary}"
-        f"{server_line}\n"
-        f"IP: <code>{_esc(active.address)}</code>"
+        f"{extra_block}"
+        f"{onu_block}\n"
+        f"─────────────────\n"
+        f"IP: <code>{_esc(active.address)}</code>\n"
+        f"MAC: <code>{_esc(active.caller_id)}</code>\n"
+        f"Uptime: <code>{_esc(active.uptime)}</code>"
     )
 
 
@@ -243,6 +319,7 @@ def fmt_daily_report(
     down_events_24h: int,
     top_users: list[dict],
     report_date: str,
+    onu_stats: dict | None = None,
 ) -> str:
     total = stats.get("total") or 0
     online = stats.get("online") or 0
@@ -265,6 +342,123 @@ def fmt_daily_report(
         lines.append("🔁 Paling sering disconnect:")
         for u in top_users:
             lines.append(f"  • <code>{_esc(u['name'])}</code> — {u['cnt']}x")
+    if onu_stats:
+        onu_total = onu_stats.get("total") or 0
+        onu_up = onu_stats.get("up") or 0
+        onu_down = onu_stats.get("down") or 0
+        lines.append("")
+        lines.append(f"🔌 <b>ONU/ONT (OLT)</b>")
+        lines.append(f"  🟢 Up: <b>{onu_up}</b> | 🔴 Down: <b>{onu_down}</b> | Total: {onu_total}")
+    return "\n".join(lines)
+
+
+def fmt_onu_down(onu_port: str, onu_name: str, mac: str, rx_power: str, instance_name: str) -> str:
+    label = onu_name if onu_name and onu_name.upper() != "NA" else mac
+    return (
+        f"🔴 <b>ONU DOWN</b>\n"
+        f"OLT: <b>{_esc(instance_name)}</b>\n"
+        f"Port: <code>{_esc(onu_port)}</code>\n"
+        f"ONU: <code>{_esc(label)}</code>\n"
+        f"MAC: <code>{_esc(mac)}</code>\n"
+        f"RxPower: <code>{_esc(rx_power)} dBm</code>"
+    )
+
+
+def fmt_onu_up(onu_port: str, onu_name: str, mac: str, rx_power: str, instance_name: str) -> str:
+    label = onu_name if onu_name and onu_name.upper() != "NA" else mac
+    return (
+        f"🟢 <b>ONU UP</b>\n"
+        f"OLT: <b>{_esc(instance_name)}</b>\n"
+        f"Port: <code>{_esc(onu_port)}</code>\n"
+        f"ONU: <code>{_esc(label)}</code>\n"
+        f"MAC: <code>{_esc(mac)}</code>\n"
+        f"RxPower: <code>{_esc(rx_power)} dBm</code>"
+    )
+
+
+def fmt_onu_summary(onus: list, mac_to_pppoe: dict[str, str]) -> str:
+    """Ringkasan ONU: header + daftar yang DOWN saja."""
+    if not onus:
+        return "📡 Tidak ada ONU terdaftar di OLT"
+    up = [o for o in onus if o.is_up]
+    down = [o for o in onus if not o.is_up]
+    lines = [f"📡 <b>ONU Status</b> — 🟢 {len(up)} UP | 🔴 {len(down)} DOWN | Total {len(onus)}", ""]
+
+    if down:
+        lines.append("🔴 <b>ONU Offline:</b>")
+        for o in sorted(down, key=lambda x: x.port):
+            label = o.name if o.name and o.name.upper() != "NA" else o.mac
+            pppoe_user = mac_to_pppoe.get(o.mac_normalized, "")
+            pppoe_part = f" → <code>{_esc(pppoe_user)}</code>" if pppoe_user else ""
+            lines.append(f"  🔴 <code>{_esc(o.port)}</code> {_esc(label)}{pppoe_part}")
+    else:
+        lines.append("✅ Semua ONU online")
+
+    lines.append("")
+    lines.append("<i>Gunakan /onu all untuk daftar lengkap</i>")
+    return "\n".join(lines)
+
+
+def fmt_onu_list_chunks(onus: list, mac_to_pppoe: dict[str, str]) -> list[str]:
+    """Split daftar ONU per PON port, return list pesan (max ~3500 char each)."""
+    if not onus:
+        return ["📡 Tidak ada ONU terdaftar di OLT"]
+
+    # Kelompokkan per PON port
+    from collections import defaultdict
+    groups: dict[str, list] = defaultdict(list)
+    for o in sorted(onus, key=lambda x: x.port):
+        groups[o.pon_port].append(o)
+
+    up_total = sum(1 for o in onus if o.is_up)
+    down_total = len(onus) - up_total
+
+    messages = []
+    header = f"📡 <b>ONU List</b> — 🟢 {up_total} UP | 🔴 {down_total} DOWN | Total {len(onus)}"
+    current_lines = [header, ""]
+    current_len = len(header) + 2
+
+    for pon_port, group in sorted(groups.items()):
+        section_lines = [f"<b>PON {_esc(pon_port)}</b>"]
+        for o in group:
+            icon = "🟢" if o.is_up else "🔴"
+            label = o.name if o.name and o.name.upper() != "NA" else "<i>NA</i>"
+            pppoe_user = mac_to_pppoe.get(o.mac_normalized, "")
+            pppoe_part = f" → <code>{_esc(pppoe_user)}</code>" if pppoe_user else ""
+            rx = f" [{_esc(o.rx_power)}dBm]" if o.rx_power and o.rx_power not in ("--", "") else ""
+            section_lines.append(f"{icon} <code>{_esc(o.port)}</code> {label}{pppoe_part}{rx}")
+        section_lines.append("")
+
+        section_text = "\n".join(section_lines)
+        if current_len + len(section_text) > 3500 and len(current_lines) > 2:
+            messages.append("\n".join(current_lines))
+            current_lines = [header, ""]
+            current_len = len(header) + 2
+
+        current_lines.extend(section_lines)
+        current_len += len(section_text)
+
+    if current_lines:
+        messages.append("\n".join(current_lines))
+    return messages
+
+
+def fmt_sinkron_result(matched: list[tuple[str, str, str]], no_match: list) -> str:
+    """Format hasil sinkronisasi ONU ↔ PPPoE MAC."""
+    lines = ["🔄 <b>Sinkronisasi ONU ↔ PPPoE</b>", ""]
+    if matched:
+        lines.append(f"✅ <b>Berhasil link {len(matched)} ONU:</b>")
+        for port, pppoe_user, server_name in matched:
+            lines.append(f"  <code>{_esc(port)}</code> → <b>{_esc(pppoe_user)}</b> [{_esc(server_name)}]")
+    else:
+        lines.append("ℹ️ Tidak ada ONU yang cocok dengan PPPoE aktif")
+    if no_match:
+        lines.append("")
+        lines.append(f"❓ <b>{len(no_match)} ONU tanpa match PPPoE:</b>")
+        for port, mac in no_match[:10]:
+            lines.append(f"  <code>{_esc(port)}</code> — <code>{_esc(mac)}</code>")
+        if len(no_match) > 10:
+            lines.append(f"  <i>... dan {len(no_match) - 10} lainnya</i>")
     return "\n".join(lines)
 
 

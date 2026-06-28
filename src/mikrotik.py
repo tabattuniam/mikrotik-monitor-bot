@@ -208,3 +208,16 @@ class MikrotikClient:
 
         active = next((a for a in actives if a.name == match.name), None)
         return match, active
+
+    # ---- Ping ----
+
+    def _ping(self, address: str, count: int = 4) -> list[dict]:
+        api = self._connect()
+        try:
+            result = list(api("/ping", address=address, count=str(count)))
+        finally:
+            api.close()
+        return result
+
+    async def ping(self, address: str, count: int = 4) -> list[dict]:
+        return await self._run_sync(self._ping, address, count)

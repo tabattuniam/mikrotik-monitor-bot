@@ -1,0 +1,171 @@
+{% extends "base.html" %}
+{% block title %}Dashboard — MikroTik Monitor{% endblock %}
+{% block header %}Dashboard{% endblock %}
+
+{% block topbar_actions %}
+<button onclick="location.reload()" class="btn-secondary">
+  <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+  Refresh
+</button>
+{% endblock %}
+
+{% block content %}
+<!-- Stat Cards -->
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:20px;">
+
+  <div class="stat-card">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div style="font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">Server MikroTik</div>
+        <div style="font-size:32px;font-weight:700;color:#1e293b;line-height:1;">{{ servers|length }}</div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">{{ servers|selectattr('enabled')|list|length }} aktif</div>
+      </div>
+      <div style="width:44px;height:44px;background:#eff6ff;border-radius:12px;display:flex;align-items:center;justify-content:center;">
+        <svg width="22" height="22" fill="#3b82f6" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M2 5a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 01-2 2H4a2 2 0 01-2-2V5zm14 1a1 1 0 11-2 0 1 1 0 012 0zM2 13a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 01-2 2H4a2 2 0 01-2-2v-2zm14 1a1 1 0 11-2 0 1 1 0 012 0z" clip-rule="evenodd"/></svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="stat-card">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div style="font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">OLT Devices</div>
+        <div style="font-size:32px;font-weight:700;color:#1e293b;line-height:1;">{{ olts|length }}</div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">{{ olts|selectattr('enabled')|list|length }} aktif</div>
+      </div>
+      <div style="width:44px;height:44px;background:#faf5ff;border-radius:12px;display:flex;align-items:center;justify-content:center;">
+        <svg width="22" height="22" fill="#a855f7" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd"/></svg>
+      </div>
+    </div>
+  </div>
+
+  <div class="stat-card">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div style="font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">PPPoE Online</div>
+        <div style="font-size:32px;font-weight:700;color:#16a34a;line-height:1;">{{ pppoe_stats.online }}</div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">dari {{ pppoe_stats.total }} total</div>
+      </div>
+      <div style="width:44px;height:44px;background:#f0fdf4;border-radius:12px;display:flex;align-items:center;justify-content:center;">
+        <svg width="22" height="22" fill="#22c55e" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+      </div>
+    </div>
+    {% if pppoe_stats.total > 0 %}
+    <div style="margin-top:12px;background:#f1f5f9;border-radius:6px;height:4px;overflow:hidden;">
+      <div style="height:100%;background:#22c55e;border-radius:6px;width:{{ ((pppoe_stats.online / pppoe_stats.total) * 100)|round(1) }}%;transition:width .5s;"></div>
+    </div>
+    {% endif %}
+  </div>
+
+  <div class="stat-card">
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;">
+      <div>
+        <div style="font-size:11px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">PPPoE Offline</div>
+        <div style="font-size:32px;font-weight:700;color:{% if pppoe_stats.offline > 0 %}#dc2626{% else %}#94a3b8{% endif %};line-height:1;">{{ pppoe_stats.offline }}</div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:4px;">
+          {% if pppoe_stats.total > 0 %}{{ ((pppoe_stats.offline / pppoe_stats.total) * 100)|round(1) }}% dari total{% else %}—{% endif %}
+        </div>
+      </div>
+      <div style="width:44px;height:44px;background:{% if pppoe_stats.offline > 0 %}#fef2f2{% else %}#f1f5f9{% endif %};border-radius:12px;display:flex;align-items:center;justify-content:center;">
+        <svg width="22" height="22" fill="{% if pppoe_stats.offline > 0 %}#ef4444{% else %}#94a3b8{% endif %}" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+
+<!-- Servers List -->
+<div class="card" style="padding:0;overflow:hidden;">
+  <div style="padding:16px 20px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;">
+    <h2 style="font-size:14px;font-weight:600;color:#1e293b;margin:0;">🖥️ Server MikroTik</h2>
+    <a href="/servers/add" class="btn-primary" style="padding:6px 12px;font-size:12px;">+ Tambah</a>
+  </div>
+  {% for sv in servers %}
+  <div class="table-row" style="flex-direction:column;align-items:flex-start;gap:8px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;width:100%;">
+      <div style="display:flex;align-items:center;gap:8px;">
+        {% if sv.enabled %}<span class="badge-up">Aktif</span>{% else %}<span class="badge-disabled">Nonaktif</span>{% endif %}
+        <span style="font-weight:600;font-size:14px;color:#1e293b;">{{ sv.name }}</span>
+      </div>
+      <div style="display:flex;gap:6px;">
+        <button onclick="testConn('/servers/{{ sv.id }}/test', this)" class="btn-secondary" style="padding:4px 10px;font-size:11px;">Test</button>
+        <a href="/servers/{{ sv.id }}/edit" class="btn-secondary" style="padding:4px 10px;font-size:11px;">Edit</a>
+      </div>
+    </div>
+    <div style="font-size:12px;color:#64748b;display:flex;align-items:center;gap:12px;">
+      <code style="background:#f1f5f9;padding:2px 8px;border-radius:5px;font-size:11px;">{{ sv.host }}:{{ sv.port }}</code>
+      <span>{{ sv.username }}</span>
+    </div>
+    {% set sv_olts = olts | selectattr('server_id', 'equalto', sv.id) | list %}
+    {% if sv_olts %}
+    <div style="display:flex;flex-wrap:wrap;gap:6px;">
+      {% for o in sv_olts %}
+      <span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;background:#f5f3ff;border:1px solid #e9d5ff;border-radius:20px;font-size:11px;color:#7c3aed;">
+        ⚡ {{ o.name or o.host }}
+        <span style="color:{% if o.enabled %}#22c55e{% else %}#94a3b8{% endif %};">●</span>
+      </span>
+      {% endfor %}
+    </div>
+    {% else %}
+    <span style="font-size:11px;color:#f59e0b;">⚠️ Belum ada OLT — <a href="/servers/{{ sv.id }}/olts/add" style="color:#3b82f6;text-decoration:none;">tambah</a></span>
+    {% endif %}
+  </div>
+  {% else %}
+  <div style="padding:32px;text-align:center;color:#94a3b8;">
+    <div style="font-size:32px;margin-bottom:8px;">🖥️</div>
+    <p style="margin:0 0 12px;font-size:13px;">Belum ada server</p>
+    <a href="/servers/add" class="btn-primary" style="font-size:12px;">+ Tambah Server</a>
+  </div>
+  {% endfor %}
+</div>
+
+<!-- ONU & OLT Summary -->
+<div style="display:flex;flex-direction:column;gap:16px;">
+
+  {% if onu_stats.total > 0 %}
+  <div class="card" style="padding:0;overflow:hidden;">
+    <div style="padding:16px 20px;border-bottom:1px solid #f1f5f9;">
+      <h2 style="font-size:14px;font-weight:600;color:#1e293b;margin:0;">🔌 ONU/ONT Status</h2>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:0;">
+      <div style="padding:16px;text-align:center;border-right:1px solid #f1f5f9;">
+        <div style="font-size:26px;font-weight:700;color:#1e293b;">{{ onu_stats.total }}</div>
+        <div style="font-size:11px;color:#64748b;margin-top:2px;">Total ONU</div>
+      </div>
+      <div style="padding:16px;text-align:center;border-right:1px solid #f1f5f9;">
+        <div style="font-size:26px;font-weight:700;color:#16a34a;">{{ onu_stats.up }}</div>
+        <div style="font-size:11px;color:#64748b;margin-top:2px;">🟢 Online</div>
+      </div>
+      <div style="padding:16px;text-align:center;">
+        <div style="font-size:26px;font-weight:700;color:{% if onu_stats.down > 0 %}#dc2626{% else %}#94a3b8{% endif %};">{{ onu_stats.down }}</div>
+        <div style="font-size:11px;color:#64748b;margin-top:2px;">🔴 Offline</div>
+      </div>
+    </div>
+    {% if onu_stats.total > 0 %}
+    <div style="padding:0 16px 16px;">
+      <div style="background:#f1f5f9;border-radius:6px;height:6px;overflow:hidden;">
+        <div style="height:100%;background:linear-gradient(90deg,#22c55e,#16a34a);border-radius:6px;width:{{ ((onu_stats.up / onu_stats.total) * 100)|round(1) }}%;"></div>
+      </div>
+      <div style="font-size:11px;color:#64748b;margin-top:4px;text-align:right;">{{ ((onu_stats.up / onu_stats.total) * 100)|round(1) }}% online</div>
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <!-- Quick Actions -->
+  <div class="card">
+    <h2 style="font-size:14px;font-weight:600;color:#1e293b;margin:0 0 12px;">⚡ Aksi Cepat</h2>
+    <div style="display:flex;flex-direction:column;gap:8px;">
+      <a href="/servers/add" class="btn-primary" style="justify-content:center;">+ Tambah Server MikroTik</a>
+      <a href="/olts" class="btn-secondary" style="justify-content:center;">🔌 Kelola OLT Devices</a>
+      <a href="/pppoe" class="btn-secondary" style="justify-content:center;">👥 Lihat Status PPPoE</a>
+      <a href="/logs" class="btn-secondary" style="justify-content:center;">📋 Log Aktivitas Bot</a>
+    </div>
+  </div>
+
+</div>
+</div>
+
+{% endblock %}

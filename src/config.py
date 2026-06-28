@@ -61,6 +61,21 @@ class HealthConfig:
 
 
 @dataclass
+class OltConfig:
+    enabled: bool
+    host: str
+    port: int
+    username: str
+    password: str
+    timeout: int = 15
+    notify_on_down: bool = True
+    notify_on_up: bool = True
+    down_grace_seconds: int = 120
+    auto_rename: bool = False  # rename ONU secara otomatis saat PPPoE match ditemukan
+    olt_type: str = "hioso"   # hioso | global | cdata
+
+
+@dataclass
 class AppConfig:
     instance_name: str
     servers: list[ServerConfig]
@@ -70,6 +85,7 @@ class AppConfig:
     logging: LoggingConfig
     customers: CustomersConfig
     health: HealthConfig
+    olt: OltConfig | None = None
 
 
 def load_config(path: str | Path) -> AppConfig:
@@ -89,6 +105,22 @@ def load_config(path: str | Path) -> AppConfig:
         "health",
         {"enabled": True, "notify_interface": True, "notify_internet": True, "interface_types": ["ether", "sfp"]},
     )
+    olt_cfg = None
+    if "olt" in raw and raw["olt"].get("enabled", False):
+        olt_raw = raw["olt"]
+        olt_cfg = OltConfig(
+            enabled=olt_raw.get("enabled", False),
+            host=olt_raw["host"],
+            port=olt_raw.get("port", 3542),
+            username=olt_raw.get("username", "admin"),
+            password=olt_raw.get("password", "admin"),
+            timeout=olt_raw.get("timeout", 15),
+            notify_on_down=olt_raw.get("notify_on_down", True),
+            notify_on_up=olt_raw.get("notify_on_up", True),
+            down_grace_seconds=olt_raw.get("down_grace_seconds", 120),
+            auto_rename=olt_raw.get("auto_rename", False),
+            olt_type=olt_raw.get("olt_type", "hioso"),
+        )
     return AppConfig(
         instance_name=raw["instance_name"],
         servers=servers,
@@ -98,4 +130,5 @@ def load_config(path: str | Path) -> AppConfig:
         logging=LoggingConfig(**raw.get("logging", {"level": "INFO", "file": None})),
         customers=CustomersConfig(**customers_raw),
         health=HealthConfig(**health_raw),
+        olt=olt_cfg,
     )

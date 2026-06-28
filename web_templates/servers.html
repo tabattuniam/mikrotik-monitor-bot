@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Server MikroTik{% endblock %}
+{% block header %}🖥️ Server MikroTik{% endblock %}
+
+{% block topbar_actions %}
+<a href="/servers/add" class="btn-primary">
+  <svg width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+  Tambah Server
+</a>
+{% endblock %}
+
+{% block content %}
+<div style="display:flex;flex-direction:column;gap:16px;">
+  {% for sv in servers %}
+  <div class="card" style="padding:0;overflow:hidden;">
+    <!-- Header -->
+    <div style="padding:16px 20px;background:linear-gradient(135deg,#f8fafc,#f1f5f9);border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div style="width:38px;height:38px;background:{% if sv.enabled %}linear-gradient(135deg,#3b82f6,#1d4ed8){% else %}#e2e8f0{% endif %};border-radius:10px;display:flex;align-items:center;justify-content:center;">
+          <svg width="18" height="18" fill="{% if sv.enabled %}#fff{% else %}#94a3b8{% endif %}" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M2 5a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 01-2 2H4a2 2 0 01-2-2V5zm14 1a1 1 0 11-2 0 1 1 0 012 0zM2 13a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 01-2 2H4a2 2 0 01-2-2v-2zm14 1a1 1 0 11-2 0 1 1 0 012 0z" clip-rule="evenodd"/></svg>
+        </div>
+        <div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-weight:700;font-size:15px;color:#1e293b;">{{ sv.name }}</span>
+            {% if sv.enabled %}<span class="badge-up">● Aktif</span>{% else %}<span class="badge-disabled">● Nonaktif</span>{% endif %}
+            {% if sv.use_tls %}<span class="badge-warn">TLS</span>{% endif %}
+          </div>
+          <code style="font-size:12px;color:#64748b;">{{ sv.host }}:{{ sv.port }}</code>
+          <span style="font-size:12px;color:#94a3b8;margin-left:8px;">User: {{ sv.username }}</span>
+          <span style="font-size:12px;color:#94a3b8;margin-left:8px;">Timeout: {{ sv.timeout }}s</span>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <button onclick="testConn('/servers/{{ sv.id }}/test', this)" class="btn-secondary">🔌 Test</button>
+        <a href="/servers/{{ sv.id }}/edit" class="btn-secondary">✏️ Edit</a>
+        <form method="post" action="/servers/{{ sv.id }}/delete" style="display:inline">
+          <button type="button" onclick="confirmDelete(this.form,'server {{ sv.name }}')" class="btn-danger">🗑️</button>
+        </form>
+      </div>
+    </div>
+
+    <!-- OLTs -->
+    <div style="padding:16px 20px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">
+        <span style="font-size:12px;font-weight:600;color:#475569;text-transform:uppercase;letter-spacing:.06em;">OLT Terhubung</span>
+        <a href="/servers/{{ sv.id }}/olts/add" class="btn-success" style="padding:5px 12px;font-size:12px;">+ Tambah OLT</a>
+      </div>
+
+      {% set sv_olts = olts | selectattr('server_id', 'equalto', sv.id) | list %}
+      {% if sv_olts %}
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        {% for o in sv_olts %}
+        <div style="display:flex;align-items:center;justify-content:space-between;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;">
+          <div style="display:flex;align-items:center;gap:10px;">
+            <div style="width:32px;height:32px;background:{% if o.enabled %}#faf5ff{% else %}#f1f5f9{% endif %};border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:16px;">⚡</div>
+            <div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                {% if o.enabled %}<span class="badge-up" style="font-size:10px;">Aktif</span>{% else %}<span class="badge-disabled" style="font-size:10px;">Nonaktif</span>{% endif %}
+                <span style="font-weight:600;font-size:13px;color:#1e293b;">{{ o.name or 'OLT' }}</span>
+                <span style="font-size:11px;padding:1px 7px;background:#ede9fe;color:#7c3aed;border-radius:20px;font-weight:500;">{{ o.olt_type }}</span>
+              </div>
+              <div style="font-size:12px;color:#64748b;margin-top:2px;">
+                <code style="background:#fff;border:1px solid #e2e8f0;padding:1px 6px;border-radius:4px;font-size:11px;">{{ o.host }}:{{ o.port }}</code>
+                <span style="margin-left:8px;">User: {{ o.username }}</span>
+                <span style="margin-left:8px;">Timeout: {{ o.timeout }}s</span>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;">
+            <button onclick="testConn('/olts/{{ o.id }}/test', this)" class="btn-secondary" style="font-size:11px;padding:5px 10px;">🔌 Test</button>
+            <a href="/olts/{{ o.id }}/edit" class="btn-secondary" style="font-size:11px;padding:5px 10px;">✏️</a>
+            <form method="post" action="/olts/{{ o.id }}/delete" style="display:inline">
+              <button type="button" onclick="confirmDelete(this.form,'OLT {{ o.name }}')" class="btn-danger" style="font-size:11px;padding:5px 10px;">🗑️</button>
+            </form>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      {% else %}
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px 16px;font-size:13px;color:#92400e;display:flex;align-items:center;gap:8px;">
+        <span style="font-size:18px;">⚠️</span>
+        Belum ada OLT untuk server ini.
+        <a href="/servers/{{ sv.id }}/olts/add" style="color:#3b82f6;font-weight:500;text-decoration:none;">Tambah sekarang →</a>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+
+  {% else %}
+  <div class="card" style="text-align:center;padding:60px 20px;">
+    <div style="font-size:48px;margin-bottom:12px;">🖥️</div>
+    <p style="color:#94a3b8;margin:0 0 20px;font-size:14px;">Belum ada server MikroTik yang terdaftar</p>
+    <a href="/servers/add" class="btn-primary">+ Tambah Server Pertama</a>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

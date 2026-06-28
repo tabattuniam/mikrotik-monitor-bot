@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Log Aktivitas{% endblock %}
+{% block header %}📋 Log Aktivitas Bot{% endblock %}
+
+{% block topbar_actions %}
+<button onclick="location.reload()" class="btn-secondary">
+  <svg width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+  Refresh
+</button>
+{% endblock %}
+
+{% block content %}
+<div class="card" style="padding:0;overflow:hidden;">
+  <div style="padding:14px 20px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;background:#f8fafc;">
+    <span style="font-size:13px;font-weight:600;color:#475569;">100 baris terakhir</span>
+    <div style="display:flex;gap:8px;font-size:11px;">
+      <span style="background:#fee2e2;color:#dc2626;padding:2px 8px;border-radius:20px;font-weight:500;">● ERROR</span>
+      <span style="background:#fef3c7;color:#d97706;padding:2px 8px;border-radius:20px;font-weight:500;">● WARNING</span>
+      <span style="background:#dcfce7;color:#16a34a;padding:2px 8px;border-radius:20px;font-weight:500;">● INFO</span>
+    </div>
+  </div>
+  <div style="background:#0f172a;padding:16px;font-family:'JetBrains Mono','Fira Code',monospace;font-size:12px;line-height:1.6;max-height:70vh;overflow-y:auto;">
+    {% if lines %}
+    {% for line in lines %}
+    <div style="padding:1px 0;white-space:pre-wrap;word-break:break-all;
+      {% if 'ERROR' in line %}color:#f87171;
+      {% elif 'WARNING' in line %}color:#fbbf24;
+      {% elif 'INFO' in line %}color:#86efac;
+      {% else %}color:#94a3b8;{% endif %}">{{ line | e }}</div>
+    {% endfor %}
+    {% else %}
+    <div style="color:#475569;text-align:center;padding:40px;">Log kosong atau file belum ada.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

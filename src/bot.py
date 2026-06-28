@@ -12,7 +12,10 @@ from .customers import CustomerDirectory
 from .formatter import (
     fmt_list,
     fmt_offline_list,
+    fmt_onu_list_chunks,
+    fmt_onu_summary,
     fmt_search_results,
+    fmt_sinkron_result,
     fmt_user_info,
     fmt_user_status,
 )
@@ -30,6 +33,9 @@ HELP_TEXT = (
     "• <code>/online</code> — daftar PPPoE yang sedang online\n"
     "• <code>/offline</code> — daftar PPPoE yang sedang offline\n"
     "• <code>/cari &lt;kata&gt;</code> — cari pelanggan by nama/username\n"
+    "• <code>/ping &lt;ip&gt;</code> — ping IP dari Mikrotik\n"
+    "• <code>/onu</code> — daftar ONU/ONT dari OLT\n"
+    "• <code>/sinkron</code> — sinkron nama ONU dari data PPPoE\n"
     "• <code>/laporan</code> — laporan harian sekarang\n"
     "• <code>/help</code> — pesan ini\n"
 )
@@ -37,10 +43,11 @@ HELP_TEXT = (
 
 def build_dispatcher(
     cfg: AppConfig,
-    clients: list[tuple[ServerConfig, MikrotikClient]],
+    clients: list[tuple[ServerConfig, MikrotikClient, object]],
     directory: CustomerDirectory,
     storage: Storage,
     monitor,
+    store=None,
 ) -> Dispatcher:
     dp = Dispatcher()
     allowed_chat = cfg.telegram.group_chat_id
@@ -50,7 +57,7 @@ def build_dispatcher(
 
     async def find_user_all(query: str):
         """Cari pelanggan di semua server. Returns (secret, active, customer, server_name)."""
-        for sc, mt in clients:
+        for sc, mt, _ in clients:
             secret, active = await mt.find_user(query)
             if secret is not None:
                 customer = directory.get(secret.name)
@@ -60,12 +67,60 @@ def build_dispatcher(
         results = directory.search(query, limit=2)
         if len(results) == 1:
             c = results[0]
-            for sc, mt in clients:
+            for sc, mt, _ in clients:
                 secret, active = await mt.find_user(c.username)
                 if secret is not None:
                     return secret, active, c, sc.name
 
-        return None, None, None, None
+    def get_onu_for_user(pppoe_name: str, server_name: str, caller_mac: str | None) -> dict | None:
+        """Cari ONU state dari DB.
+
+        Urutan prioritas:
+        1. Manual mapping (pppoe_onu_map) — paling andal, tidak tergantung MAC/mode ONU
+        2. MAC match dari PPPoE active/last_mac — works jika ONU bridge mode
+        3. ONU name match username — works setelah /sinkron
+        """
+        # 1. Cek manual mapping dulu
+        if store:
+            mapping = store.get_onu_map_by_pppoe(pppoe_name)
+            if mapping:
+                onu_port = mapping["onu_port"]
+                map_server = mapping.get("server_name", "")
+                # onu_state menyimpan port dengan prefix server: "SERVER:epon0/1:8"
+                full_port = f"{map_server}:{onu_port}" if map_server else onu_port
+                for row in storage.list_onu_states():
+                    p = row.get("port", "")
+                    if p == full_port or p == onu_port:
+                        return row
+                # Port ada di mapping tapi belum ada di onu_state (OLT belum dipoll)
+                # Kembalikan dummy agar UI tahu ada mapping tapi state belum diketahui
+                return {"port": onu_port, "is_up": None, "onu_name": "", "mac": "", "rx_power": "--"}
+
+        # 2. MAC match
+        from .storage import ServerStorage
+        ss = ServerStorage(storage, server_name)
+        state = ss.get_state(pppoe_name)
+        mac = caller_mac or (state.get("last_mac") if state else None)
+        if mac:
+            mac_norm = mac.upper().replace("-", ":").strip()
+            prefix = f"{server_name}:" if server_name else ""
+            for row in storage.list_onu_states():
+                if prefix and not row.get("port", "").startswith(prefix):
+                    continue
+                row_mac = row.get("mac", "").upper().replace("-", ":").strip()
+                if row_mac == mac_norm:
+                    return row
+
+        # 3. ONU name match (setelah /sinkron, onu_name == pppoe username)
+        prefix = f"{server_name}:" if server_name else ""
+        for row in storage.list_onu_states():
+            if prefix and not row.get("port", "").startswith(prefix):
+                continue
+            onu_name = row.get("onu_name", "").strip().lower()
+            if onu_name and onu_name == pppoe_name.lower():
+                return row
+
+        return None
 
     @dp.message(Command("start", "help"))
     async def cmd_help(msg: Message):
@@ -97,8 +152,9 @@ def build_dispatcher(
                 parse_mode="HTML",
             )
             return
+        onu_info = get_onu_for_user(secret.name, server_name or "", active.caller_id if active else None)
         prefix = f"📡 <b>{server_name}</b>\n" if server_name else ""
-        await msg.answer(prefix + fmt_user_status(secret, active, customer), parse_mode="HTML")
+        await msg.answer(prefix + fmt_user_status(secret, active, customer, onu_info), parse_mode="HTML")
 
     @dp.message(Command("info"))
     async def cmd_info(msg: Message, command: CommandObject):
@@ -118,8 +174,9 @@ def build_dispatcher(
         if secret is None:
             await msg.answer(f"❓ Tidak ditemukan: <code>{query}</code>", parse_mode="HTML")
             return
+        onu_info = get_onu_for_user(secret.name, server_name or "", active.caller_id if active else None)
         prefix = f"📡 <b>{server_name}</b>\n" if server_name else ""
-        await msg.answer(prefix + fmt_user_info(secret, active, customer), parse_mode="HTML")
+        await msg.answer(prefix + fmt_user_info(secret, active, customer, onu_info), parse_mode="HTML")
 
     @dp.message(Command("cari"))
     async def cmd_cari(msg: Message, command: CommandObject):
@@ -136,7 +193,7 @@ def build_dispatcher(
     async def cmd_online(msg: Message):
         if not is_allowed(msg):
             return
-        for sc, mt in clients:
+        for sc, mt, _ in clients:
             try:
                 secrets, actives = await mt.snapshot()
                 active_names = {a.name for a in actives}
@@ -151,7 +208,7 @@ def build_dispatcher(
     async def cmd_offline(msg: Message):
         if not is_allowed(msg):
             return
-        for sc, mt in clients:
+        for sc, mt, _ in clients:
             try:
                 secrets, actives = await mt.snapshot()
                 active_names = {a.name for a in actives}
@@ -162,6 +219,38 @@ def build_dispatcher(
                 log.exception("Gagal query %s", sc.name)
                 await msg.answer(f"⚠️ <b>{sc.name}</b>: Gagal koneksi ke Mikrotik.", parse_mode="HTML")
 
+    @dp.message(Command("ping"))
+    async def cmd_ping(msg: Message, command: CommandObject):
+        if not is_allowed(msg):
+            return
+        ip = (command.args or "").strip()
+        if not ip:
+            await msg.answer(
+                "Gunakan: <code>/ping &lt;ip&gt;</code>\nContoh: <code>/ping 192.168.1.1</code>",
+                parse_mode="HTML",
+            )
+            return
+        await msg.answer(f"🔄 Ping ke <code>{ip}</code>...", parse_mode="HTML")
+        sc, mt = clients[0]
+        try:
+            results = await mt.ping(ip)
+            if not results:
+                await msg.answer(f"❌ Tidak ada respon dari <code>{ip}</code>", parse_mode="HTML")
+                return
+            sent = len(results)
+            received = sum(1 for r in results if r.get("status") == "reply")
+            lines = [f"📡 <b>Ping</b> <code>{ip}</code> via <b>{sc.name}</b>", ""]
+            for r in results:
+                if r.get("status") == "reply":
+                    lines.append(f"✅ Reply: <code>{r.get('time', '-')}</code>")
+                else:
+                    lines.append("❌ Timeout")
+            lines.append(f"\nSent: {sent} | Received: {received} | Loss: {sent - received}")
+            await msg.answer("\n".join(lines), parse_mode="HTML")
+        except Exception as e:
+            log.exception("Gagal ping %s", ip)
+            await msg.answer(f"⚠️ Gagal ping: {e}")
+
     @dp.message(Command("laporan"))
     async def cmd_laporan(msg: Message):
         if not is_allowed(msg):
@@ -171,6 +260,44 @@ def build_dispatcher(
         except Exception:
             log.exception("Gagal kirim laporan")
             await msg.answer("⚠️ Gagal mengambil data laporan.")
+
+    @dp.message(Command("onu"))
+    async def cmd_onu(msg: Message, command: CommandObject):
+        if not is_allowed(msg):
+            return
+        if not monitor.olt:
+            await msg.answer("⚠️ OLT tidak dikonfigurasi.")
+            return
+        show_all = "all" in (command.args or "").lower()
+        await msg.answer("🔄 Mengambil data ONU dari OLT...")
+        try:
+            onus = await monitor.olt.fetch_onu_list()
+            mac_map = await monitor.get_mac_to_pppoe_map()
+            if show_all:
+                for chunk in fmt_onu_list_chunks(onus, mac_map):
+                    await msg.answer(chunk, parse_mode="HTML")
+            else:
+                await msg.answer(fmt_onu_summary(onus, mac_map), parse_mode="HTML")
+        except Exception:
+            log.exception("Gagal ambil data ONU")
+            await msg.answer("⚠️ Gagal koneksi ke OLT. Cek log.")
+
+    @dp.message(Command("sinkron"))
+    async def cmd_sinkron(msg: Message, command: CommandObject):
+        if not is_allowed(msg):
+            return
+        if not monitor.olt:
+            await msg.answer("⚠️ OLT tidak dikonfigurasi.")
+            return
+        dry_run = "--preview" in (command.args or "")
+        label = " (preview)" if dry_run else ""
+        await msg.answer(f"🔄 Sinkronisasi ONU ↔ PPPoE (MAC matching){label}...")
+        try:
+            matched, no_match = await monitor.sinkron_onu(dry_run=dry_run)
+            await msg.answer(fmt_sinkron_result(matched, no_match), parse_mode="HTML")
+        except Exception:
+            log.exception("Gagal sinkron ONU")
+            await msg.answer("⚠️ Gagal sinkronisasi. Cek log.")
 
     return dp
 

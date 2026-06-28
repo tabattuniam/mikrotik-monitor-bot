@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}MikroTik Monitor{% endblock %}</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  [x-cloak] { display: none !important; }
+  .nav-link { display:flex; align-items:center; gap:8px; padding:8px 12px; border-radius:8px; font-size:14px; font-weight:500; color:#cbd5e1; text-decoration:none; transition:all .15s; }
+  .nav-link:hover { background:#1e293b; color:#f1f5f9; }
+  .nav-link.active { background:linear-gradient(135deg,#3b82f6,#2563eb); color:#fff; box-shadow:0 2px 8px rgba(59,130,246,.4); }
+  .card { background:#fff; border-radius:12px; border:1px solid #e2e8f0; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,.05); }
+  .stat-card { background:#fff; border-radius:12px; border:1px solid #e2e8f0; padding:20px; box-shadow:0 1px 3px rgba(0,0,0,.05); position:relative; overflow:hidden; }
+  .badge-up { display:inline-flex; align-items:center; padding:2px 8px; border-radius:9999px; font-size:11px; font-weight:600; background:#dcfce7; color:#15803d; }
+  .badge-down { display:inline-flex; align-items:center; padding:2px 8px; border-radius:9999px; font-size:11px; font-weight:600; background:#fee2e2; color:#dc2626; }
+  .badge-disabled { display:inline-flex; align-items:center; padding:2px 8px; border-radius:9999px; font-size:11px; font-weight:600; background:#f1f5f9; color:#64748b; }
+  .badge-warn { display:inline-flex; align-items:center; padding:2px 8px; border-radius:9999px; font-size:11px; font-weight:600; background:#fef3c7; color:#d97706; }
+  .btn-primary { display:inline-flex; align-items:center; gap:6px; padding:8px 16px; border-radius:8px; background:linear-gradient(135deg,#3b82f6,#2563eb); color:#fff; font-size:13px; font-weight:500; border:none; cursor:pointer; transition:all .15s; text-decoration:none; }
+  .btn-primary:hover { transform:translateY(-1px); box-shadow:0 4px 12px rgba(59,130,246,.4); }
+  .btn-danger { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:8px; background:#ef4444; color:#fff; font-size:12px; font-weight:500; border:none; cursor:pointer; transition:all .15s; text-decoration:none; }
+  .btn-danger:hover { background:#dc2626; }
+  .btn-secondary { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:8px; background:#f1f5f9; color:#475569; font-size:12px; font-weight:500; border:1px solid #e2e8f0; cursor:pointer; transition:all .15s; text-decoration:none; }
+  .btn-secondary:hover { background:#e2e8f0; color:#1e293b; }
+  .btn-success { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:8px; background:#22c55e; color:#fff; font-size:12px; font-weight:500; border:none; cursor:pointer; transition:all .15s; text-decoration:none; }
+  .btn-success:hover { background:#16a34a; }
+  .btn-warning { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; border-radius:8px; background:#f59e0b; color:#fff; font-size:12px; font-weight:500; border:none; cursor:pointer; transition:all .15s; text-decoration:none; }
+  .form-input { width:100%; border-radius:8px; border:1px solid #cbd5e1; padding:9px 12px; font-size:14px; transition:all .15s; outline:none; background:#fff; }
+  .form-input:focus { border-color:#3b82f6; box-shadow:0 0 0 3px rgba(59,130,246,.12); }
+  .form-label { display:block; font-size:13px; font-weight:500; color:#374151; margin-bottom:5px; }
+  .form-hint { font-size:11px; color:#94a3b8; margin-top:3px; }
+  .table-row { display:flex; align-items:center; padding:12px 16px; border-bottom:1px solid #f1f5f9; transition:background .1s; }
+  .table-row:hover { background:#f8fafc; }
+  .table-row:last-child { border-bottom:none; }
+  .pulse-dot { display:inline-block; width:8px; height:8px; border-radius:50%; background:#22c55e; animation:pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1}50%{opacity:.4} }
+  .sidebar-brand { padding:20px 16px 16px; border-bottom:1px solid rgba(255,255,255,.08); }
+  ::-webkit-scrollbar { width:5px; height:5px; }
+  ::-webkit-scrollbar-track { background:#f1f5f9; }
+  ::-webkit-scrollbar-thumb { background:#cbd5e1; border-radius:9999px; }
+</style>
+</head>
+<body style="background:#f0f4f8;min-height:100vh;display:flex;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;">
+
+<!-- Overlay mobile -->
+<div id="sidebar-overlay" onclick="closeSidebar()" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40;"></div>
+
+<!-- Sidebar -->
+<aside id="sidebar" style="width:220px;background:linear-gradient(180deg,#0f172a 0%,#1e293b 100%);flex-shrink:0;display:flex;flex-direction:column;min-height:100vh;position:fixed;top:0;left:0;height:100%;z-index:50;transition:transform .2s ease;">
+  <div class="sidebar-brand">
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div style="width:36px;height:36px;background:linear-gradient(135deg,#3b82f6,#1d4ed8);border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:18px;flex-shrink:0;">📡</div>
+        <div>
+          <div style="color:#f1f5f9;font-weight:700;font-size:14px;line-height:1.2;">MikroTik</div>
+          <div style="color:#64748b;font-size:11px;">Monitor Dashboard</div>
+        </div>
+      </div>
+      <button id="btn-close-sidebar" onclick="closeSidebar()" style="display:none;background:none;border:none;cursor:pointer;color:#94a3b8;padding:4px;line-height:1;">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <nav style="flex:1;padding:12px 8px;display:flex;flex-direction:column;gap:2px;">
+    <div style="color:#475569;font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;padding:8px 8px 4px;">MENU</div>
+    <a href="/" class="nav-link {% if active=='dashboard' %}active{% endif %}">
+      <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path d="M10.707 2.293a1 1 0 00-1.414 0l-7 7a1 1 0 001.414 1.414L4 10.414V17a1 1 0 001 1h2a1 1 0 001-1v-2a1 1 0 011-1h2a1 1 0 011 1v2a1 1 0 001 1h2a1 1 0 001-1v-6.586l.293.293a1 1 0 001.414-1.414l-7-7z"/></svg>
+      Dashboard
+    </a>
+    <a href="/servers" class="nav-link {% if active=='servers' %}active{% endif %}">
+      <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M2 5a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 01-2 2H4a2 2 0 01-2-2V5zm14 1a1 1 0 11-2 0 1 1 0 012 0zM2 13a2 2 0 012-2h12a2 2 0 012 2v2a2 2 0 01-2 2H4a2 2 0 01-2-2v-2zm14 1a1 1 0 11-2 0 1 1 0 012 0z" clip-rule="evenodd"/></svg>
+      Server MikroTik
+    </a>
+    <a href="/olts" class="nav-link {% if active=='olts' %}active{% endif %}">
+      <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M11.3 1.046A1 1 0 0112 2v5h4a1 1 0 01.82 1.573l-7 10A1 1 0 018 18v-5H4a1 1 0 01-.82-1.573l7-10a1 1 0 011.12-.38z" clip-rule="evenodd"/></svg>
+      OLT Devices
+    </a>
+    <div style="border-top:1px solid rgba(255,255,255,.06);margin:8px 4px;"></div>
+    <a href="/peta-onu" class="nav-link {% if active=='peta_onu' %}active{% endif %}">
+      <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M12.586 4.586a2 2 0 112.828 2.828l-3 3a2 2 0 01-2.828 0 1 1 0 00-1.414 1.414 4 4 0 005.656 0l3-3a4 4 0 00-5.656-5.656l-1.5 1.5a1 1 0 101.414 1.414l1.5-1.5zm-5 5a2 2 0 012.828 0 1 1 0 101.414-1.414 4 4 0 00-5.656 0l-3 3a4 4 0 105.656 5.656l1.5-1.5a1 1 0 10-1.414-1.414l-1.5 1.5a2 2 0 11-2.828-2.828l3-3z" clip-rule="evenodd"/></svg>
+      Peta ONU
+    </a>
+    <a href="/pppoe" class="nav-link {% if active=='pppoe' %}active{% endif %}">
+      <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path d="M13 6a3 3 0 11-6 0 3 3 0 016 0zM18 8a2 2 0 11-4 0 2 2 0 014 0zM14 15a4 4 0 00-8 0v3h8v-3zM6 8a2 2 0 11-4 0 2 2 0 014 0zM16 18v-3a5.972 5.972 0 00-.75-2.906A3.005 3.005 0 0119 15v3h-3zM4.75 12.094A5.973 5.973 0 004 15v3H1v-3a3 3 0 013.75-2.906z"/></svg>
+      PPPoE Status
+    </a>
+    <a href="/logs" class="nav-link {% if active=='logs' %}active{% endif %}">
+      <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M3 4a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 4a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 4a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm0 4a1 1 0 011-1h4a1 1 0 110 2H4a1 1 0 01-1-1z" clip-rule="evenodd"/></svg>
+      Log Aktivitas
+    </a>
+  </nav>
+
+  <div style="padding:12px 16px;border-top:1px solid rgba(255,255,255,.06);">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;">
+      <div style="display:flex;align-items:center;gap:6px;" id="bot-status-indicator">
+        <span class="pulse-dot" id="status-dot"></span>
+        <span style="color:#94a3b8;font-size:11px;" id="status-label">Bot aktif</span>
+      </div>
+    </div>
+    <button id="btn-bot-toggle" onclick="toggleBot()" style="width:100%;padding:7px;border-radius:8px;border:none;cursor:pointer;font-size:12px;font-weight:600;transition:all .2s;">
+      ⏹ Stop Bot
+    </button>
+    <div style="color:#475569;font-size:10px;margin-top:6px;" id="clock"></div>
+  </div>
+</aside>
+
+<!-- Main -->
+<main id="main-content" style="flex:1;display:flex;flex-direction:column;min-height:100vh;min-width:0;margin-left:220px;">
+  <!-- Topbar -->
+  <header style="background:#fff;border-bottom:1px solid #e2e8f0;padding:14px 24px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:10;box-shadow:0 1px 3px rgba(0,0,0,.04);">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <button id="btn-hamburger" onclick="openSidebar()" style="display:none;background:#f3f4f6;border:none;cursor:pointer;border-radius:8px;padding:7px;color:#111827;line-height:1;">
+        <svg width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <h1 style="font-size:16px;font-weight:600;color:#1e293b;margin:0;">{% block header %}{% endblock %}</h1>
+    </div>
+    <div style="display:flex;align-items:center;gap:8px;">
+      {% block topbar_actions %}{% endblock %}
+    </div>
+  </header>
+
+  {% if flash %}
+  <div style="margin:16px 24px 0;padding:12px 16px;border-radius:10px;font-size:13px;display:flex;align-items:center;gap:8px;
+    {% if flash.type == 'success' %}background:#f0fdf4;border:1px solid #bbf7d0;color:#15803d;
+    {% elif flash.type == 'error' %}background:#fef2f2;border:1px solid #fecaca;color:#dc2626;
+    {% else %}background:#eff6ff;border:1px solid #bfdbfe;color:#1d4ed8;{% endif %}">
+    {% if flash.type == 'success' %}
+    <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/></svg>
+    {% elif flash.type == 'error' %}
+    <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>
+    {% else %}
+    <svg width="16" height="16" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a1 1 0 000 2v3a1 1 0 001 1h1a1 1 0 100-2v-3a1 1 0 00-1-1H9z" clip-rule="evenodd"/></svg>
+    {% endif %}
+    {{ flash.msg }}
+  </div>
+  {% endif %}
+
+  <div style="flex:1;padding:20px 24px;">
+    {% block content %}{% endblock %}
+  </div>
+</main>
+
+<script>
+// ── Sidebar responsif ──────────────────────────────────────────────────────
+const sidebar = document.getElementById('sidebar');
+const overlay = document.getElementById('sidebar-overlay');
+const main    = document.getElementById('main-content');
+const btnHamburger = document.getElementById('btn-hamburger');
+const btnClose     = document.getElementById('btn-close-sidebar');
+const DESKTOP = 768;
+
+function isMobile() { return window.innerWidth < DESKTOP; }
+
+function applyLayout() {
+  if (isMobile()) {
+    sidebar.style.transform = 'translateX(-100%)';
+    main.style.marginLeft   = '0';
+    btnHamburger.style.display = 'block';
+    btnClose.style.display     = 'block';
+    overlay.style.display      = 'none';
+  } else {
+    sidebar.style.transform = 'translateX(0)';
+    main.style.marginLeft   = '220px';
+    btnHamburger.style.display = 'none';
+    btnClose.style.display     = 'none';
+    overlay.style.display      = 'none';
+  }
+}
+
+function openSidebar() {
+  sidebar.style.transform = 'translateX(0)';
+  overlay.style.display   = 'block';
+}
+
+function closeSidebar() {
+  sidebar.style.transform = 'translateX(-100%)';
+  overlay.style.display   = 'none';
+}
+
+applyLayout();
+window.addEventListener('resize', applyLayout);
+
+// ── Clock ──────────────────────────────────────────────────────────────────
+function updateClock() {
+  const el = document.getElementById('clock');
+  if (el) el.textContent = new Date().toLocaleTimeString('id-ID', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+}
+setInterval(updateClock, 1000); updateClock();
+
+async function testConn(url, btn) {
+  const orig = btn.innerHTML;
+  btn.disabled = true;
+  btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="animation:spin 1s linear infinite"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg> Testing...';
+  try {
+    const r = await fetch(url, {method:'POST'});
+    const d = await r.json();
+    if (d.ok) {
+      btn.innerHTML = '✅ ' + (d.msg || 'OK');
+      btn.style.background = '#22c55e'; btn.style.color = '#fff'; btn.style.borderColor = '#22c55e';
+    } else {
+      btn.innerHTML = '❌ Gagal';
+      btn.style.background = '#ef4444'; btn.style.color = '#fff'; btn.style.borderColor = '#ef4444';
+      btn.title = d.error || 'Koneksi gagal';
+    }
+  } catch(e) {
+    btn.innerHTML = '❌ Error';
+    btn.style.background = '#ef4444'; btn.style.color = '#fff';
+  }
+  setTimeout(() => { btn.disabled=false; btn.innerHTML=orig; btn.style.background=''; btn.style.color=''; btn.style.borderColor=''; btn.title=''; }, 5000);
+}
+
+function confirmDelete(form, name) {
+  if (confirm('Hapus ' + name + '?\nTindakan ini tidak bisa dibatalkan.')) form.submit();
+}
+
+// ── Bot Stop/Start ────────────────────────────────────────────────────────────
+let _botPaused = false;
+
+function applyBotStatus(paused) {
+  _botPaused = paused;
+  const dot   = document.getElementById('status-dot');
+  const label = document.getElementById('status-label');
+  const btn   = document.getElementById('btn-bot-toggle');
+  if (!dot || !btn) return;
+  if (paused) {
+    dot.style.background = '#ef4444';
+    dot.style.animation  = 'none';
+    label.textContent    = 'Bot di-pause';
+    btn.textContent      = '▶ Start Bot';
+    btn.style.background = '#22c55e';
+    btn.style.color      = '#fff';
+  } else {
+    dot.style.background = '#22c55e';
+    dot.style.animation  = 'pulse 2s infinite';
+    label.textContent    = 'Bot aktif';
+    btn.textContent      = '⏹ Stop Bot';
+    btn.style.background = '#ef4444';
+    btn.style.color      = '#fff';
+  }
+}
+
+async function fetchBotStatus() {
+  try {
+    const r = await fetch('/api/bot-status');
+    const d = await r.json();
+    applyBotStatus(d.paused);
+  } catch(e) {}
+}
+
+async function toggleBot() {
+  const btn = document.getElementById('btn-bot-toggle');
+  btn.disabled = true;
+  btn.textContent = '⏳...';
+  try {
+    const url = _botPaused ? '/bot/resume' : '/bot/pause';
+    const r = await fetch(url, { method: 'POST' });
+    const d = await r.json();
+    applyBotStatus(d.paused);
+  } catch(e) {}
+  btn.disabled = false;
+}
+
+fetchBotStatus();
+setInterval(fetchBotStatus, 10000);
+</script>
+<style>@keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}</style>
+</body>
+</html>
