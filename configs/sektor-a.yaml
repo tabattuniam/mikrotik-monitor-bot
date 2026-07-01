@@ -1,0 +1,68 @@
+instance_name: "LJN Perintis Network"
+
+servers:
+  - name: "RB SERVER PERINTIS"
+    host: "165.101.43.79"
+    port: 8728
+    username: "botku"
+    password: "botku"
+    use_tls: false
+    timeout: 15
+
+  - name: "RB SERVER PERINTIS JAYA"
+    host: "103.148.44.199"
+    port: 8728
+    username: "botku"
+    password: "botku"
+    use_tls: false
+    timeout: 15
+
+  - name: "RB SERVER PERINTIS MAKMUR"
+    host: "id20.tunnel.my.id"
+    port: 14138
+    username: "botku"
+    password: "botku"
+    use_tls: false
+    timeout: 15
+
+telegram:
+  bot_token: "8996271562:AAG2hYDcjDz-qf1bZsLqY31-Ybgoko36OJY"
+  group_chat_id: -5281249023
+
+monitor:
+  poll_interval_seconds: 30
+  notify_on_down: true
+  notify_on_up: true
+  down_grace_seconds: 60
+  mass_down_threshold: 5
+  daily_report_hour: 7
+
+storage:
+  db_path: "/home/ubuntu/projects/mikrotik-monitor-bot/data/sektor-a.db"
+
+logging:
+  level: "INFO"
+  file: "/home/ubuntu/projects/mikrotik-monitor-bot/data/sektor-a.log"
+
+customers:
+  enabled: true
+  source_url: "https://drive.google.com/uc?export=download&id=1qbzbw9aAZxDHt6yiGNPD01A1R5Q9xaKp&confirm=t"
+  refresh_seconds: 21600
+
+health:
+  enabled: true
+  notify_interface: true
+  notify_internet: true
+  interface_types: ["ether", "sfp"]
+
+olt:
+  enabled: true
+  host: "id9.tunnel.my.id"
+  port: 3542
+  username: "admin"
+  password: "admin"
+  timeout: 20
+  notify_on_down: true
+  notify_on_up: true
+  down_grace_seconds: 120
+  auto_rename: false
