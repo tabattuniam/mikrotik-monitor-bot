@@ -1,9 +1,31 @@
+# Database
+*.db
+*.sqlite
+*.sqlite3
+data/*.db
+
+# Logs
+*.log
+*.log.*
+logs/
+
+# Environment
+.env
+*.env
+config.local.*
+
 # Python
 __pycache__/
 *.pyc
+*.pyo
 .venv/
 venv/
-*.log
-.env
-configs/secret*
 
+# Upload files
+static/uploads/
+static/logo_lembaga/
+uploads/
+
+# OS
+.DS_Store
+Thumbs.db

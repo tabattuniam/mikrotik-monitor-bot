@@ -18,8 +18,8 @@ servers:
     timeout: 15
 
   - name: "RB SERVER PERINTIS MAKMUR"
-    host: "id20.tunnel.my.id"
-    port: 14138
+    host: "157.10.97.89"
+    port: 1515
     username: "botku"
     password: "botku"
     use_tls: false
