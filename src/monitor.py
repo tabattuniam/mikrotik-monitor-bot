@@ -103,10 +103,11 @@ class Monitor:
                 for sc, _, olt in self.clients:
                     if olt:
                         await self._safe_tick_olt(sc.name, olt)
-                await asyncio.gather(
-                    *[self._safe_tick(sc, mt) for sc, mt, _ in self.clients],
-                    *[self._safe_tick_health(sc, mt) for sc, mt, _ in self.clients],
-                )
+                async def _tick_server(sc, mt):
+                    await self._safe_tick(sc, mt)
+                    await self._safe_tick_health(sc, mt)
+
+                await asyncio.gather(*[_tick_server(sc, mt) for sc, mt, _ in self.clients])
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=interval)
             except asyncio.TimeoutError:

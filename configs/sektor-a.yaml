@@ -46,7 +46,7 @@ logging:
 
 customers:
   enabled: true
-  source_url: "https://drive.google.com/uc?export=download&id=1qbzbw9aAZxDHt6yiGNPD01A1R5Q9xaKp&confirm=t"
+  source_url: "https://drive.google.com/uc?export=download&id=177rr8SpbH0jFMPgT8cYyVCmvRanpLEEo&confirm=t"
   refresh_seconds: 21600
 
 health:

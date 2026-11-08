@@ -8,7 +8,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
 from .config import AppConfig, ServerConfig
-from .customers import CustomerDirectory
+from .customers import CustomerDirectory, EDITABLE_FIELDS, resolve_field
 from .formatter import (
     fmt_list,
     fmt_offline_list,
@@ -37,7 +37,11 @@ HELP_TEXT = (
     "• <code>/onu</code> — daftar ONU/ONT dari OLT\n"
     "• <code>/sinkron</code> — sinkron nama ONU dari data PPPoE\n"
     "• <code>/laporan</code> — laporan harian sekarang\n"
+    "• <code>/refresh</code> — paksa update data pelanggan dari sumber CSV\n"
+    "• <code>/editpelanggan &lt;username&gt; &lt;field&gt; &lt;nilai&gt;</code> — edit data pelanggan lokal\n"
+    "• <code>/resetpelanggan &lt;username&gt; [field]</code> — hapus override lokal\n"
     "• <code>/help</code> — pesan ini\n"
+    "\nField yang bisa diedit: <code>name/nama, phone/telepon, odp, area, paket, status, alamat, desa, kecamatan, kota, jatuh_tempo</code>\n"
 )
 
 
@@ -231,7 +235,7 @@ def build_dispatcher(
             )
             return
         await msg.answer(f"🔄 Ping ke <code>{ip}</code>...", parse_mode="HTML")
-        sc, mt = clients[0]
+        sc, mt, _ = clients[0]
         try:
             results = await mt.ping(ip)
             if not results:
@@ -298,6 +302,112 @@ def build_dispatcher(
         except Exception:
             log.exception("Gagal sinkron ONU")
             await msg.answer("⚠️ Gagal sinkronisasi. Cek log.")
+
+    @dp.message(Command("refresh"))
+    async def cmd_refresh(msg: Message):
+        if not is_allowed(msg):
+            return
+        if not cfg.customers.enabled or not cfg.customers.source_url:
+            await msg.answer("⚠️ Customer directory tidak aktif (source_url tidak dikonfigurasi).")
+            return
+        await msg.answer("🔄 Mengambil data pelanggan dari sumber CSV...")
+        try:
+            count = await directory.refresh_once()
+            await msg.answer(f"✅ Data pelanggan diperbarui: <b>{count}</b> entri dimuat.", parse_mode="HTML")
+        except Exception as e:
+            log.exception("Gagal refresh customer directory")
+            await msg.answer(f"⚠️ Gagal mengambil data: {e}")
+
+    @dp.message(Command("editpelanggan"))
+    async def cmd_editpelanggan(msg: Message, command: CommandObject):
+        if not is_allowed(msg):
+            return
+        args = (command.args or "").strip().split(None, 2)
+        if len(args) < 3:
+            await msg.answer(
+                "Gunakan: <code>/editpelanggan &lt;username&gt; &lt;field&gt; &lt;nilai&gt;</code>\n"
+                "Contoh: <code>/editpelanggan budi.santoso telepon 08123456789</code>\n\n"
+                f"Field tersedia: <code>{', '.join(sorted(EDITABLE_FIELDS))}</code>",
+                parse_mode="HTML",
+            )
+            return
+        username, raw_field, value = args[0], args[1], args[2]
+        field = resolve_field(raw_field)
+        if field is None:
+            await msg.answer(
+                f"⚠️ Field <code>{raw_field}</code> tidak valid.\n"
+                f"Field tersedia: <code>{', '.join(sorted(EDITABLE_FIELDS))}</code>",
+                parse_mode="HTML",
+            )
+            return
+        # Cek apakah username ada di directory
+        customer = directory.get(username)
+        if customer is None:
+            await msg.answer(
+                f"⚠️ Username <code>{username}</code> tidak ditemukan di data pelanggan.\n"
+                "Pastikan username benar atau gunakan /cari untuk mencari.",
+                parse_mode="HTML",
+            )
+            return
+        # Simpan ke SQLite dan update memory
+        storage.upsert_customer_override(username, field, value)
+        directory.set_override(username, field, value)
+        await msg.answer(
+            f"✅ Data pelanggan <b>{customer.name}</b> (<code>{username}</code>) diperbarui:\n"
+            f"<code>{field}</code> → <code>{value}</code>\n\n"
+            "⚠️ Ini adalah override lokal — tidak mengubah data di sumber CSV.",
+            parse_mode="HTML",
+        )
+
+    @dp.message(Command("resetpelanggan"))
+    async def cmd_resetpelanggan(msg: Message, command: CommandObject):
+        if not is_allowed(msg):
+            return
+        args = (command.args or "").strip().split(None, 1)
+        if not args or not args[0]:
+            await msg.answer(
+                "Gunakan:\n"
+                "• <code>/resetpelanggan &lt;username&gt; &lt;field&gt;</code> — hapus 1 field\n"
+                "• <code>/resetpelanggan &lt;username&gt;</code> — hapus semua override",
+                parse_mode="HTML",
+            )
+            return
+        username = args[0]
+        if len(args) == 2:
+            raw_field = args[1]
+            field = resolve_field(raw_field)
+            if field is None:
+                await msg.answer(f"⚠️ Field <code>{raw_field}</code> tidak valid.", parse_mode="HTML")
+                return
+            deleted = storage.delete_customer_override(username, field)
+            directory.del_override(username, field)
+            if deleted:
+                await msg.answer(
+                    f"✅ Override <code>{field}</code> untuk <code>{username}</code> dihapus.",
+                    parse_mode="HTML",
+                )
+            else:
+                await msg.answer(
+                    f"ℹ️ Tidak ada override <code>{field}</code> untuk <code>{username}</code>.",
+                    parse_mode="HTML",
+                )
+        else:
+            # Hapus semua override untuk username ini
+            all_ov = storage.list_customer_overrides(username)
+            if not all_ov:
+                await msg.answer(
+                    f"ℹ️ Tidak ada override untuk <code>{username}</code>.",
+                    parse_mode="HTML",
+                )
+                return
+            for row in all_ov:
+                storage.delete_customer_override(username, row["field"])
+                directory.del_override(username, row["field"])
+            fields_removed = ", ".join(r["field"] for r in all_ov)
+            await msg.answer(
+                f"✅ Semua override untuk <code>{username}</code> dihapus: <code>{fields_removed}</code>",
+                parse_mode="HTML",
+            )
 
     return dp
 

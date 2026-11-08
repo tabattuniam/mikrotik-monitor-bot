@@ -85,6 +85,8 @@ async def main_async(config_path: str) -> None:
         await directory.start_auto_refresh()
     else:
         log.info("Customer directory disabled — bot tetap jalan tanpa data pelanggan")
+    # Load local overrides dari SQLite ke memory directory
+    directory.load_overrides(storage.list_customer_overrides())
 
     monitor = Monitor(cfg, clients, storage, bot, directory, config_store=store)
     dp = build_dispatcher(cfg, clients, directory, storage, monitor, store)

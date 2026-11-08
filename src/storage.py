@@ -10,6 +10,13 @@ from pathlib import Path
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS customer_override (
+    username TEXT NOT NULL,
+    field    TEXT NOT NULL,
+    value    TEXT NOT NULL,
+    PRIMARY KEY (username, field)
+);
+
 CREATE TABLE IF NOT EXISTS pppoe_state (
     name TEXT PRIMARY KEY,
     is_online INTEGER NOT NULL,
@@ -318,6 +325,36 @@ class Storage:
                     "SELECT last_mac FROM pppoe_state WHERE last_mac IS NOT NULL"
                 ).fetchall()
         return {r["last_mac"].upper().replace("-", ":").strip() for r in rows}
+
+    # ---- customer_override ----
+    def upsert_customer_override(self, username: str, field: str, value: str) -> None:
+        with self._conn() as c:
+            c.execute(
+                "INSERT INTO customer_override(username, field, value) VALUES(?,?,?) "
+                "ON CONFLICT(username, field) DO UPDATE SET value=excluded.value",
+                (username.lower(), field, value),
+            )
+
+    def delete_customer_override(self, username: str, field: str) -> bool:
+        with self._conn() as c:
+            cur = c.execute(
+                "DELETE FROM customer_override WHERE username=? AND field=?",
+                (username.lower(), field),
+            )
+            return cur.rowcount > 0
+
+    def list_customer_overrides(self, username: str | None = None) -> list[dict]:
+        with self._conn() as c:
+            if username is not None:
+                rows = c.execute(
+                    "SELECT username, field, value FROM customer_override WHERE username=? ORDER BY field",
+                    (username.lower(),),
+                ).fetchall()
+            else:
+                rows = c.execute(
+                    "SELECT username, field, value FROM customer_override ORDER BY username, field"
+                ).fetchall()
+            return [dict(r) for r in rows]
 
     def get_onu_stats(self) -> dict:
         with self._conn() as c:

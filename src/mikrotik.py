@@ -78,6 +78,7 @@ class DefaultRoute:
 class MikrotikClient:
     def __init__(self, cfg: ServerConfig):
         self.cfg = cfg
+        self._lock = asyncio.Lock()
 
     def _connect(self):
         """Buka koneksi sync (librouteros sync).
@@ -104,8 +105,9 @@ class MikrotikClient:
             return connect(login_method=token, **kwargs)
 
     async def _run_sync(self, fn, *args, **kwargs):
-        """Jalankan operasi sync librouteros di thread pool."""
-        return await asyncio.to_thread(fn, *args, **kwargs)
+        """Jalankan operasi sync librouteros di thread pool, satu koneksi per server."""
+        async with self._lock:
+            return await asyncio.to_thread(fn, *args, **kwargs)
 
     def _snapshot_health(self) -> tuple[list[Interface], list[DefaultRoute]]:
         """Ambil status interface + default route dalam 1 koneksi."""

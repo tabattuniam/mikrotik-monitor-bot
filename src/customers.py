@@ -49,6 +49,24 @@ def _clean(value: str) -> str:
     return v
 
 
+EDITABLE_FIELDS = {"name", "phone", "odp", "area", "paket", "status", "alamat", "desa", "kecamatan", "kota", "jatuh_tempo"}
+
+FIELD_ALIAS: dict[str, str] = {
+    "nama": "name",
+    "telepon": "phone",
+    "hp": "phone",
+    "no_hp": "phone",
+    "jatuh": "jatuh_tempo",
+    "tempo": "jatuh_tempo",
+}
+
+
+def resolve_field(raw: str) -> str | None:
+    """Normalkan alias field ke nama canonical. Return None jika tidak valid."""
+    f = raw.lower().strip()
+    return FIELD_ALIAS.get(f, f) if (f in EDITABLE_FIELDS or f in FIELD_ALIAS) else None
+
+
 class CustomerDirectory:
     """In-memory directory pelanggan. Refresh periodically dari sumber CSV."""
 
@@ -56,27 +74,60 @@ class CustomerDirectory:
         self.source_url = source_url
         self.refresh_seconds = refresh_seconds
         self._by_username: dict[str, Customer] = {}
+        self._overrides: dict[str, dict[str, str]] = {}
         self._lock = asyncio.Lock()
         self._task: asyncio.Task | None = None
         self._stop = asyncio.Event()
 
+    def _apply_overrides(self, c: Customer) -> Customer:
+        ov = self._overrides.get(c.username.lower())
+        if not ov:
+            return c
+        import dataclasses
+        return dataclasses.replace(c, **{k: v for k, v in ov.items() if k in EDITABLE_FIELDS})
+
+    def load_overrides(self, overrides: list[dict]) -> None:
+        """Isi override dari rows [{username, field, value}] — dipanggil saat startup."""
+        ov: dict[str, dict[str, str]] = {}
+        for row in overrides:
+            u = row["username"].lower()
+            ov.setdefault(u, {})[row["field"]] = row["value"]
+        self._overrides = ov
+
+    def set_override(self, username: str, field: str, value: str) -> None:
+        u = username.lower()
+        self._overrides.setdefault(u, {})[field] = value
+
+    def del_override(self, username: str, field: str) -> bool:
+        u = username.lower()
+        if u in self._overrides and field in self._overrides[u]:
+            del self._overrides[u][field]
+            if not self._overrides[u]:
+                del self._overrides[u]
+            return True
+        return False
+
+    def get_overrides_for(self, username: str) -> dict[str, str]:
+        return dict(self._overrides.get(username.lower(), {}))
+
     def get(self, username: str) -> Optional[Customer]:
         # Lookup case-insensitive; coba dengan / tanpa prefix @
         u = username.lower().strip()
+        c = None
         if u in self._by_username:
-            return self._by_username[u]
-        if u.startswith("@") and u[1:] in self._by_username:
-            return self._by_username[u[1:]]
-        if not u.startswith("@") and ("@" + u) in self._by_username:
-            return self._by_username["@" + u]
-        return None
+            c = self._by_username[u]
+        elif u.startswith("@") and u[1:] in self._by_username:
+            c = self._by_username[u[1:]]
+        elif not u.startswith("@") and ("@" + u) in self._by_username:
+            c = self._by_username["@" + u]
+        return self._apply_overrides(c) if c else None
 
     def search(self, query: str, limit: int = 20) -> list[Customer]:
         q = query.lower().strip()
         hits = []
         for c in self._by_username.values():
             if q in c.username.lower() or q in c.name.lower():
-                hits.append(c)
+                hits.append(self._apply_overrides(c))
                 if len(hits) >= limit:
                     break
         return hits
